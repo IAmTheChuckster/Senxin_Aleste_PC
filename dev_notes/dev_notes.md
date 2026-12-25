@@ -55,6 +55,8 @@ The shim hooks `Direct3DCreate9`, then `CreateDevice`, `Reset` and `Present`.
   asking for vsync, so the shim limits frames itself.
 - With `SENXIN_DEBUG=1` the log records the measured frame rate every 5 seconds.
 
+Smoothing: the game picks point or linear for each draw (`SetSamplerState`), so the shim hooks that slot (69) and, with `Smoothing=0`, turns linear magnify and shrink into point. This also covers the shim's own stretch to the screen.
+
 ## Input ids (`Input_isOn`)
 
 0 Test, 1 Service, 2 Up, 3 Down, 4 Left, 5 Right, 6 Start, 7-14 cabinet buttons 1-8 (game defaults: 1 shot, 2 power up, 3 rapid, 5 blow)

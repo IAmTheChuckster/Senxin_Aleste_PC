@@ -134,6 +134,7 @@ enum { MODE_WINDOW, MODE_BORDERLESS, MODE_EXCLUSIVE };
 static int g_border, g_playzone, g_mode, g_rotation, g_window_scale, g_monitor, g_frame_rate;
 static int g_scanlines, g_scan_strength, g_scan_spacing, g_scan_thickness, g_scan_direction;
 static int g_free_play = 1, g_force_test, g_credits;
+static int g_smoothing;
 static int g_gadgets, g_playing;
 static int g_staged; /* the stage clock has restarted since this run began */
 static void *g_bar, *g_bar_copy; /* the game's enemy health bar, read back */
@@ -282,6 +283,9 @@ static const char DEFAULT_INI[] =
 "\r\n"
 "; frame limiter, windowed and fullscreen, 0 = off. The game is made for 60\r\n"
 "FrameRate=60\r\n"
+"\r\n"
+"; 1 = smooth the stretched picture, 0 = plain sharp pixels\r\n"
+"Smoothing=0\r\n"
 "\r\n"
 "; scanlines: dark lines drawn over the playzone just before it is shown\r\n"
 "Scanlines=1\r\n"
@@ -520,6 +524,7 @@ static void load_settings(void)
     if (g_window_scale <= 0 || g_window_scale > 8000) g_window_scale = 1000;
     g_monitor = ini_int("Video", "Monitor", "1", 10);
     g_frame_rate = ini_int("Video", "FrameRate", "60", 10);
+    g_smoothing = ini_int("Video", "Smoothing", "0", 10) != 0;
     g_scanlines = ini_int("Video", "Scanlines", "0", 10);
     g_scan_strength = ini_int("Video", "ScanlineStrength", "50", 10);
     if (g_scan_strength > 100) g_scan_strength = 100;
@@ -1749,6 +1754,17 @@ static long STD hooked_present(void *device, const Rect *source, const Rect *des
 
 /* ---- creating the display ----------------------------------------------- */
 
+static long (STD *real_set_sampler)(void *, u32, u32, u32);
+
+/* Every stretch the game and the shim make is set up through here: without
+   Smoothing, each asks for plain pixels. */
+static long STD hooked_set_sampler(void *device, u32 sampler, u32 type, u32 value)
+{
+    if (!g_smoothing && (type == 5 /* magnify */ || type == 6 /* shrink */) && value > 1)
+        value = 1; /* point */
+    return real_set_sampler(device, sampler, type, value);
+}
+
 static void set_slot(void **slot, void *value)
 {
     u32 old;
@@ -1907,6 +1923,10 @@ static long STD hooked_create_device(void *d3d, u32 adapter, u32 type, HANDLE fo
         if (table[17] != (void *)hooked_present) {
             real_present = (void *)table[17];
             set_slot(&table[17], (void *)hooked_present);
+        }
+        if (table[69] != (void *)hooked_set_sampler) {
+            real_set_sampler = (void *)table[69];
+            set_slot(&table[69], (void *)hooked_set_sampler);
         }
         timeBeginPeriod(1);
         place_window();

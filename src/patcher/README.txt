@@ -9,7 +9,7 @@ Needs the DirectX 9 end-user runtime (d3dx9_43.dll, xinput1_3.dll).
 
 SETTINGS
   senxin_shim.ini explains each one: window with or without a border, borderless or exclusive fullscreen,
-  playzone only, rotation, window scale, monitor, frame limiter, scanlines, free play or coins.
+  playzone only, rotation, window scale, monitor, frame limiter, smoothing (off by default), scanlines, free play or coins.
   It is written again if you delete it.
 
   If you turn on Scanlines, also set DISP_SCANLINE=0 in the game's config.txt,
