@@ -55,7 +55,9 @@ Run `senxin_aleste_apm3.exe`. `senxin_shim.ini` is created on first run so you c
 - **Fairies**: the five hidden fairies, one a stage, faint until picked up. They stay solid until the run ends.
 - **Logo:** the game's logo at the bottom right
 - **Leader:** the standing figure of the character you are flying, in the top right corner
-- **Ship panels**: TYPE-A to D stacked at the top right, drawn from your own game's graphics (READY, ACTIVE or the refilling red bar), with a percentage on a refilling bar and a gold frame on the ship you're flying.
+- **Change item clock**: A, B, C and D round a clock at the top right. The letters stay dimmed; when a change item is out, its current letter is lit and the clock counts down, in seconds and milliseconds, the 3 seconds to the next one.
+- **Ship percentages**: a refilling ship's percentage on the game's own TYPE panels, which follows them when the screen shakes.
+- **Ruler lines**: each bar is marked at every quarter, with small marks every 2.5%.
 - **Coins**: `FreePlay=0` (the default) needs a coin before Start; `FreePlay=1` is free play.
 
 For an ordinary screen that is not turned, set `PlayzoneOnly=0`, `TateMode=0` and `Monitor=1`.

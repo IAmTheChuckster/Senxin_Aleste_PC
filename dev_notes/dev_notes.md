@@ -94,9 +94,13 @@ Real gamepads (XInput and WinMM), sound output, a full clear, replay saving.
 - Destroying enemies adds to both (VA 0x458566). The game's debug menu calls them CHANGE/BOMB CARRIER (0-100).
 - Drawn by `draw_carriers` after the scanlines, in Calibri rendered to a texture with GDI.
 
-## Ship panels
+## Change item clock
 
-Drawn from sprites, not copied from the screen (the game's panel shakes and flashes). `boot_1.png`: the TYPE labels at x 104+50n, y 445, 30x9. `boot_0.png`: gold frame 1276,2025 (30x9, round the ACTIVE ship's label; the wings either side are left out); 47x11 boxes for the 46 refill lengths, ACTIVE (1365/1417,1972) and READY (1213,2024). The game's rule (0x43D940): refill below 100000 shows the bar, else ACTIVE when player+0x1E8 is that ship, else READY.
+Game objects are tasks in one chain ordered by priority; `exe+0x5272C4` ends the items' run and they are walked backwards from it (`+0x0C`), tagged `ITEM` at `+8`, data at `+0x50`. A change item is type 10 (`+0x1E8`); `+0x2B0` is its letter (0 to 3) and `+0x1BC` the frames until the next one, from 180. The letter of the ship being flown is skipped. Icons: `fighter_0.png` at x 626, 662, 730, 822, y 930, 32x32.
+
+## Ship percentages
+
+Percentages on the game's own panels (`draw_panel_recharge`): in the 1920x1080 frame the bars are centred at x 960 + 150n - 225, y 948. Screen shake moves the panels by a varying amount, so `find_panels` reads that part of the frame back and looks for the "TYPE-" of the four labels up to 60x48 pixels from rest.
 
 ## Player data (game 1.02.00)
 

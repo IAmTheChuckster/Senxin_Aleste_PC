@@ -136,8 +136,9 @@ static int g_scanlines, g_scan_strength, g_scan_spacing, g_scan_thickness, g_sca
 static int g_free_play = 1, g_force_test, g_credits;
 static int g_gadgets, g_playing;
 static int g_staged; /* the stage clock has restarted since this run began */
-static int g_pitch;  /* from one ship panel row to the next, in screen pixels */
 static void *g_bar, *g_bar_copy; /* the game's enemy health bar, read back */
+static void *g_labels, *g_labels_copy; /* and the labels of its ship panels */
+static int g_shake_x, g_shake_y, g_panel; /* how far they are from rest; found at all */
 static int g_fairies; /* bit n: stage n+1's fairy has been picked up this run */
 static u32 g_now; /* bit n = APM input n held this frame */
 static void *(__stdcall *real_create9)(unsigned long);
@@ -266,7 +267,7 @@ static const char DEFAULT_INI[] =
 "TateMode=1\r\n"
 "\r\n"
 "; 1 = show the gadgets in the black bars round the playzone during a game: the joystick\r\n"
-"; and buttons, gauges, ship panels, fairies, leader figure and logo. 0 = none of them.\r\n"
+"; and buttons, gauges, change item clock, fairies, leader figure and logo. 0 = none of them.\r\n"
 "; They need the bars of PlayzoneOnly: above and below in TateMode, else at the sides\r\n"
 "Gadgets=1\r\n"
 "\r\n"
@@ -699,6 +700,8 @@ static void release_output(void)
     RELEASE(g_probe_copy);
     RELEASE(g_bar);
     RELEASE(g_bar_copy);
+    RELEASE(g_labels);
+    RELEASE(g_labels_copy);
     RELEASE(g_copy_surface);
     RELEASE(g_copy);
     RELEASE(g_chain);
@@ -740,7 +743,7 @@ static void create_output(void *device)
 
 /* ---- gadgets: the tutorial's joystick and buttons, under the playzone ----- */
 
-static void *g_art[4], *g_art_device;
+static void *g_art[5], *g_art_device;
 static u32 g_tint = 0xFFFFFFFFUL; /* sprites are multiplied by this */
 
 /* the sprite sheets are the player's own game files, read when first needed */
@@ -756,10 +759,11 @@ static int load_art(void *device)
         if (d3dx) create = (Create)(int)GetProcAddress(d3dx, "D3DXCreateTextureFromFileExA");
         looked = 1;
     }
-    if (g_art_device != device) g_art[0] = g_art[1] = g_art[2] = g_art[3] = 0, g_art_device = device;
-    for (i = 0; i < 4 && create; i++) {
-        static const char *const sheet[4] = {"boot_0.png", "boot_1.png", "enemy_0.png", "modeselect_1.png"};
-        static int failed[4];
+    if (g_art_device != device) g_art[0] = g_art[1] = g_art[2] = g_art[3] = g_art[4] = 0, g_art_device = device;
+    for (i = 0; i < 5 && create; i++) {
+        static const char *const sheet[5] = {"boot_0.png", "boot_1.png", "enemy_0.png", "modeselect_1.png",
+                                            "fighter_0.png"};
+        static int failed[5];
         char path[700];
         path[0] = 0;
         append_a(path, g_root_a);
@@ -1069,6 +1073,93 @@ static void read_enemy_health(void *device, void *back)
     g_hp_seen = GetTickCount();
 }
 
+/* The numbers on the game's own ship panels have to move when it shakes them.
+   How far is not fixed, so the panels are looked for in the frame: the "TYPE-"
+   that starts each of the four labels, light letters on a dark pill. */
+#define LABEL_X    696    /* where TYPE-A's pattern sits at rest, in the frame */
+#define LABEL_Y    909
+#define SEEK_X     60     /* how far to look either side */
+#define SEEK_Y     48
+#define LABELS_X   (LABEL_X - SEEK_X)
+#define LABELS_Y   (LABEL_Y - SEEK_Y)
+#define LABELS_W   (450 + 63 + 2 * SEEK_X)
+#define LABELS_H   (21 + 2 * SEEK_Y)
+
+/* how much brighter the letters are than the pill when the panels are moved by
+   (dx, dy): in art pixels of 3 by 3, # a letter and . the pill */
+static int label_contrast(const u8 *bits, int pitch, int dx, int dy)
+{
+    static const char *const art[7] = {
+        ".....................",
+        ".###.#.#.###.###.....",
+        "..#..#.#.#.#.#.......",
+        "..#..###.###.###.###.",
+        "..#...#..#...#.......",
+        "..#...#..#...###.....",
+        ".....................",
+    };
+    int light = 0, dark = 0, lights = 0, darks = 0, n, r, c;
+    for (n = 0; n < 4; n++)
+        for (r = 0; r < 7; r++) {
+            const u32 *line = (const u32 *)(bits + (SEEK_Y + dy + 3 * r + 1) * pitch) +
+                              SEEK_X + dx + 150 * n + 1;
+            for (c = 0; c < 21; c++) {
+                u32 p = line[3 * c];
+                int v = p & 255, g = p >> 8 & 255, red = p >> 16 & 255;
+                if (g > v) v = g;
+                if (red > v) v = red;
+                if (art[r][c] == '#') light += v, lights++;
+                else dark += v, darks++;
+            }
+        }
+    return light / lights - dark / darks;
+}
+
+static void find_panels(void *device, void *back)
+{
+    static u32 seen;
+    struct { int pitch; u8 *bits; } locked;
+    Rect from = {LABELS_X, LABELS_Y, LABELS_X + LABELS_W, LABELS_Y + LABELS_H};
+    int dx, dy, x = 0, y = 0, best;
+    g_panel = 0;
+    if (g_width != 1920 || g_height != 1080) return;
+    if (!g_labels)
+        ((long (STD *)(void *, u32, u32, u32, u32, u32, u32, void **, HANDLE *))
+            (*(void ***)device)[28 /* CreateRenderTarget */])
+            (device, LABELS_W, LABELS_H, 22, 0, 0, 0, &g_labels, 0);
+    if (!g_labels_copy)
+        ((long (STD *)(void *, u32, u32, u32, u32, void **, HANDLE *))
+            (*(void ***)device)[36 /* CreateOffscreenPlainSurface */])
+            (device, LABELS_W, LABELS_H, 22, 2 /* system memory */, &g_labels_copy, 0);
+    if (!g_labels || !g_labels_copy) return;
+    M5(device, 34 /* StretchRect */, back, &from, g_labels, 0, 1 /* point */);
+    if (M2(device, 32 /* GetRenderTargetData */, g_labels, g_labels_copy) < 0) return;
+    if (M3(g_labels_copy, 13 /* LockRect */, &locked, 0, 0x10) < 0) return;
+    /* where they were last frame first; search only if they have left it */
+    best = label_contrast(locked.bits, locked.pitch, g_shake_x, g_shake_y);
+    x = g_shake_x, y = g_shake_y;
+    if (best < 90) {
+        int cx, cy;
+        for (dy = -SEEK_Y; dy <= SEEK_Y; dy += 3) /* roughly, */
+            for (dx = -SEEK_X; dx <= SEEK_X; dx += 3) {
+                int v = label_contrast(locked.bits, locked.pitch, dx, dy);
+                if (v > best) best = v, x = dx, y = dy;
+            }
+        cx = x, cy = y; /* then to the pixel */
+        for (dy = cy - 2; dy <= cy + 2; dy++)
+            for (dx = cx - 2; dx <= cx + 2; dx++) {
+                int v;
+                if (dx < -SEEK_X || dx > SEEK_X || dy < -SEEK_Y || dy > SEEK_Y) continue;
+                v = label_contrast(locked.bits, locked.pitch, dx, dy);
+                if (v > best) best = v, x = dx, y = dy;
+            }
+    }
+    M0(g_labels_copy, 14 /* UnlockRect */);
+    /* a flash washes the letters out: hold the last place for a moment */
+    if (best > 40) g_shake_x = x, g_shake_y = y, seen = GetTickCount(), g_panel = 1;
+    else g_panel = seen && GetTickCount() - seen < 250;
+}
+
 /* at the top left of the black bar above the picture */
 static void draw_carriers(void *device, int turn, int width, int height, int picture_height)
 {
@@ -1132,6 +1223,15 @@ static void draw_carriers(void *device, int turn, int width, int height, int pic
         if (fill > half)
             flat(device, bar_x + half, by, bar_x + fill, by + bar_h,
                  gauge_colour(500), gauge_colour(t), turn, width, height);
+        /* a ruler over the empty and filled parts alike: a line at each quarter,
+           small marks every 2.5% along the foot and a longer one halfway between */
+        for (t = 1; t < 40; t++) {
+            int x = bar_x + bar_w * t / 40;
+            int mark = t % 10 == 0 ? bar_h : t % 5 == 0 ? bar_h * 2 / 5 : bar_h / 5;
+            flat(device, x, by + bar_h - mark, x + (t % 10 == 0 ? line : 1), by + bar_h,
+                 0x80FFFFFFUL, 0x80FFFFFFUL, turn, width, height);
+        }
+        t = value * 1000 / full;
         wsprintfA(number, "%d.%d%%", t / 10, t % 10);
         /* right justified, up against the bars */
         text(device, label[i], margin + text_width(label[0]) - text_width(label[i]), y, 0xFFFFFFFFUL, turn, width, height);
@@ -1207,16 +1307,6 @@ static void collect_fairy(void)
 #define SHIP_FULL     100000
 #define LEADER_RVA    0xACB034 /* 0 to 3 */
 
-/* the refill bar at each of its 46 lengths: 47x11 sprites on boot_0 */
-static const u16 g_refill[46][2] = {
-    {1469,1972},{1521,1972},{1573,1972},{745,1980},{901,1980},{953,1980},
-    {797,1988},{849,1988},{1005,1988},{1057,1988},{1109,1988},{1365,1988},{1417,1988},{1469,1988},{1521,1988},{1573,1988},
-    {745,1996},{901,1996},{953,1996},{1625,1996},{1677,1996},{1729,1996},{1781,1996},{1833,1996},
-    {797,2004},{849,2004},{1005,2004},{1057,2004},{1109,2004},{1365,2004},{1417,2004},{1469,2004},{1521,2004},{1573,2004},
-    {745,2012},{901,2012},{953,2012},{1625,2012},{1677,2012},{1729,2012},{1781,2012},{1833,2012},
-    {1,2016},{53,2016},{105,2016},{157,2016},
-};
-
 #define FIGURE_W 156  /* the widest figure, on a picture 1080 across */
 
 /* the game's logo, large, at the right of the black bar under the picture and
@@ -1257,63 +1347,155 @@ static int ship_rows(int turn, int width, int height, int picture_height,
     *zoom = z;
     *left = wide - (FIGURE_W * wide / 1080 + 4) - 78 * z;
     *top = (bar - 45 * z) / 2;
-    g_pitch = 12 * z;
-    if (turn & 1 && bar - 10 >= 45 * z) *top = 4, g_pitch = (bar - 8 - 9 * z) / 3;
     return 1;
 }
 
-/* part of a sheet, x0..x0+w by y0..y0+h, at (dx, dy) art pixels in a row */
-static void piece(void *device, int sheet, int x0, int y0, int w, int h, int x, int y,
-                  int dx, int dy, int zoom, int turn, int width, int height)
+
+/* the standing figure of whoever is being flown, in the top right corner, cut
+   off where it would reach the picture. In the order of the ships, TYPE-A first. */
+/* ---- gadgets: the change item's A, B, C and D ---------------------------- */
+
+/* The game keeps its objects in one list. A change item is an "ITEM" of type
+   10 holding the ship it would bring in and the frames until it moves on. */
+#define TASK_END_RVA  0x5272C4
+#define TASK_ITEM     0x4954454DUL
+#define ITEM_TYPE     0x1E8
+#define ITEM_CHANGE   10
+#define ITEM_LETTER   0x2B0    /* 0 to 3, A first */
+#define ITEM_LEFT     0x1BC    /* frames to the next letter */
+#define ITEM_WAIT     180
+
+static int change_item(int *letter, int *left)
 {
-    Sprite s;
-    s.sheet = (u16)sheet, s.x = (u16)x0, s.y = (u16)y0, s.w = (u16)w, s.h = (u16)h;
-    sprite(device, &s, x + dx * zoom, y + dy * zoom, zoom, turn, width, height);
+    /* the tasks are one chain in order of priority: this marks the end of the
+       items', and they are walked backwards from it */
+    const u8 *end = (const u8 *)GetModuleHandleW(0) + TASK_END_RVA;
+    const u8 *task = *(const u8 *const volatile *)(end + 0x0C);
+    int n;
+    for (n = 0; task && n < 4000; n++, task = *(const u8 *const volatile *)(task + 0x0C)) {
+        const u8 *item;
+        if (*(const volatile u32 *)(task + 8) != TASK_ITEM) break;
+        item = *(const u8 *const volatile *)(task + 0x50);
+        if (!item || *(const volatile int *)(item + ITEM_TYPE) != ITEM_CHANGE) continue;
+        *letter = *(const volatile int *)(item + ITEM_LETTER);
+        *left = *(const volatile int *)(item + ITEM_LEFT);
+        if (*letter >= 0 && *letter < 4 && *left >= 0 && *left <= ITEM_WAIT) return 1;
+    }
+    return 0;
 }
 
-static void draw_ships(void *device, int turn, int width, int height, int picture_height)
+/* a ring as the player sees it, clockwise from the top, filled to t thousandths */
+static void ring(void *device, int cx, int cy, int inner, int outer, int t, u32 full, u32 empty,
+                 int turn, int width, int height)
 {
-    const u8 *me = player();
-    int zoom, left, top, n, current;
+    Vertex v[122];
+    float x = 0, y = -1; /* a sixtieth of a turn at a time */
+    int i, j;
+    for (i = 0; i <= 60; i++) {
+        float nx = x * 0.9945219f - y * 0.1045285f, ny = x * 0.1045285f + y * 0.9945219f;
+        for (j = 0; j < 2; j++) {
+            int r = j ? inner : outer;
+            float px = g_ox + cx + x * r, py = g_oy + cy + y * r;
+            Vertex *to = &v[2 * i + j];
+            to->x = (turn == 0 ? px : turn == 1 ? py : turn == 2 ? width - px : width - py) - 0.5f;
+            to->y = (turn == 0 ? py : turn == 1 ? height - px : turn == 2 ? height - py : px) - 0.5f;
+            to->z = 0, to->rhw = 1, to->u = 0, to->v = 0;
+            to->color = i * 1000 < t * 60 ? full : empty;
+        }
+        x = nx, y = ny;
+    }
+    M2(device, 65, 0, 0);
+    M3(device, 67, 0, 2 /* COLORARG1 = vertex colour */, 0);
+    M3(device, 67, 0, 5 /* ALPHAARG1 = vertex colour */, 0);
+    M2(device, 57, 9 /* shading */, 1 /* flat: the fill ends sharply */);
+    M4(device, 83 /* DrawPrimitiveUP */, 5 /* triangle strip */, 120, v, sizeof(Vertex));
+    M2(device, 57, 9, 2);
+}
+
+/* a minute's marks round a clock face, long every fifth; lit to t thousandths */
+static void marks(void *device, int cx, int cy, int radius, int t, u32 lit, u32 dim,
+                  int turn, int width, int height)
+{
+    static const int order[6] = {0, 1, 2, 2, 1, 3};
+    float x = 0, y = -1;
+    int i, j;
+    M2(device, 65, 0, 0);
+    M3(device, 67, 0, 2 /* COLORARG1 = vertex colour */, 0);
+    M3(device, 67, 0, 5 /* ALPHAARG1 = vertex colour */, 0);
+    for (i = 0; i < 60; i++) {
+        float nx = x * 0.9945219f - y * 0.1045285f, ny = x * 0.1045285f + y * 0.9945219f;
+        int fifth = i % 5 == 0;
+        float from = (float)(radius - (fifth ? radius / 5 : radius / 10));
+        float half = radius * (fifth ? 0.018f : 0.008f);
+        Vertex v[6];
+        if (half < 0.5f) half = 0.5f;
+        for (j = 0; j < 6; j++) {
+            int c = order[j];
+            float r = c & 2 ? (float)radius : from, side = c & 1 ? half : -half;
+            float px = g_ox + cx + x * r - y * side, py = g_oy + cy + y * r + x * side;
+            v[j].x = (turn == 0 ? px : turn == 1 ? py : turn == 2 ? width - px : width - py) - 0.5f;
+            v[j].y = (turn == 0 ? py : turn == 1 ? height - px : turn == 2 ? height - py : px) - 0.5f;
+            v[j].z = 0, v[j].rhw = 1, v[j].u = 0, v[j].v = 0;
+            v[j].color = i * 1000 < t * 60 ? lit : dim;
+        }
+        M4(device, 83 /* DrawPrimitiveUP */, 4, 2, v, sizeof(Vertex));
+        x = nx, y = ny;
+    }
+}
+
+/* The four letters round a clock, where the gauges leave room above the
+   picture, all dimmed. With a change item out, its letter is lit and the clock
+   counts down to the next one. */
+static void draw_items(void *device, int turn, int width, int height, int picture_height)
+{
+    static const Sprite icon[4] = { /* A at the top, then clockwise */
+        {4, 626, 930, 32, 32}, {4, 662, 930, 32, 32}, {4, 730, 930, 32, 32}, {4, 822, 930, 32, 32},
+    };
+    static const signed char at[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+    int wide = turn & 1 ? height : width, tall = turn & 1 ? width : height;
+    int bar = (tall - picture_height) / 2;
+    int zoom, left, top, n, cx, cy, size, k, outer, rim, letter = -1, wait = 0, t, ms;
+    char number[16];
     if (!ship_rows(turn, width, height, picture_height, &zoom, &left, &top) ||
-        !load_art(device)) return;
-    current = me ? *(const volatile int *)(me + SHIP_CURRENT) : -1;
-    M3(device, 67 /* SetTextureStageState */, 0, 5 /* ALPHAARG1 = texture */, 2);
+        !load_art(device) || !g_art[4] || !load_font(device, wide / 34)) return;
+    k = bar / 88 < 1 ? 1 : bar / 88;
+    size = 32 * k;
+    cx = left + 39 * zoom, cy = bar / 2;
+    outer = (bar - 8) / 2 - size / 4; /* the boxes lie over its edge */
+    rim = outer / 40 < 1 ? 1 : outer / 40;
+    if (outer < 16) return;
+    if (!change_item(&letter, &wait)) letter = -1, wait = 0;
+    t = wait * 1000 / ITEM_WAIT;
+
     M2(device, 57 /* SetRenderState */, 27 /* alpha blending */, 1);
+    ring(device, cx, cy, 0, outer, 0, 0, 0xFF15151CUL, turn, width, height); /* the face */
+    ring(device, cx, cy, outer - rim, outer, 1000, 0xFFB0B0B8UL, 0xFFB0B0B8UL, turn, width, height);
+    marks(device, cx, cy, outer - 2 * rim, t, gauge_colour(t), 0xFF55555FUL, turn, width, height);
+    M3(device, 67 /* SetTextureStageState */, 0, 4 /* ALPHAOP = */, 4 /* modulate */);
+    M3(device, 67, 0, 5 /* ALPHAARG1 = texture */, 2);
+    M3(device, 67, 0, 6 /* ALPHAARG2 = vertex colour */, 0);
+    M3(device, 67, 0, 2 /* COLORARG1 = texture */, 2);
     M3(device, 69 /* SetSamplerState */, 0, 5 /* magnify */, 1 /* point */);
     M3(device, 69, 0, 6 /* shrink */, 1);
+    M3(device, 67, 0, 1 /* COLOROP = */, 4 /* modulate, to darken */);
+    M3(device, 67, 0, 3 /* COLORARG2 = vertex colour */, 0);
     for (n = 0; n < 4; n++) {
-        int y = top + n * g_pitch, box = left + 33 * zoom;
-        /* before the game has loaded the ships: empty boxes */
-        int refill = me ? *(const volatile int *)(me + SHIP_REFILL + 4 * n) : 0;
-        /* the label: a rounded pill, 30 by 9 */
-        int lx = 104 + 50 * n;
-        piece(device, 1, lx + 1, 445, 28, 2, left, y, 1, 0, zoom, turn, width, height);
-        piece(device, 1, lx, 447, 30, 6, left, y, 0, 2, zoom, turn, width, height);
-        piece(device, 1, lx + 1, 453, 28, 1, left, y, 1, 8, zoom, turn, width, height);
-        if (n == current) { /* the game's gold frame, over the grey one */
-            piece(device, 0, 1277, 2025, 28, 1, left, y, 1, 0, zoom, turn, width, height);
-            piece(device, 0, 1276, 2026, 30, 7, left, y, 0, 1, zoom, turn, width, height);
-            piece(device, 0, 1277, 2033, 28, 1, left, y, 1, 8, zoom, turn, width, height);
-        }
-        if (refill < 0 || refill > SHIP_FULL) continue;
-        /* the box: the 45 by 9 inside of a sprite */
-        if (refill < SHIP_FULL) {
-            const u16 *at = g_refill[refill * 45 / SHIP_FULL];
-            piece(device, 0, at[0] + 1, at[1] + 1, 45, 9, box, y, 0, 0, zoom, turn, width, height);
-        } else if (n == current) { /* the arrows move as they do in the game */
-            piece(device, 0, (GetTickCount() / 250 & 1 ? 1417 : 1365) + 1, 1973, 45, 9,
-                  box, y, 0, 0, zoom, turn, width, height);
-        } else {
-            piece(device, 0, 1214, 2025, 45, 9, box, y, 0, 0, zoom, turn, width, height);
-        }
+        g_tint = letter == n ? 0xFFFFFFFFUL : 0xFF505050UL; /* solid: the clock is behind */
+        /* left and right on the rim; top and bottom against the bar's edges */
+        sprite(device, &icon[n], cx + at[n][0] * outer - size / 2,
+               cy + at[n][1] * ((bar - 8) / 2 - size / 2) - size / 2, (float)k, turn, width, height);
     }
+    g_tint = 0xFFFFFFFFUL;
+    M3(device, 67, 0, 1, 2 /* back to the first argument alone */);
+    M3(device, 67, 0, 4, 2);
+    ms = wait * 1000 / 60; /* seconds and milliseconds to the next letter */
+    wsprintfA(number, "%d.%03d", ms / 1000, ms % 1000);
+    text(device, number, cx - text_width(number) / 2, cy - g_font_size * 63 / 100,
+         0xFFFFFFFFUL, turn, width, height);
     M2(device, 57, 27, 0);
     M3(device, 67, 0, 5, 0);
 }
 
-/* the standing figure of whoever is being flown, in the top right corner, cut
-   off where it would reach the picture. In the order of the ships, TYPE-A first. */
 static void draw_leader(void *device, int turn, int width, int height, int picture_height)
 {
     static const Sprite figure[4] = {
@@ -1336,7 +1518,7 @@ static void draw_leader(void *device, int turn, int width, int height, int pictu
     if (bar < 48 || leader < 0 || leader > 3 || !load_art(device) || !g_art[3]) return;
     shown = figure[leader];
     if (g_side) {
-        int above = (bar + 45 * (bar / 48 < 5 ? bar / 48 : 5)) / 2 + 8; /* the panels' foot */
+        int above = bar; /* the foot of the change item's letters */
         int room = g_side_h - above;
         zoom = wide / 360.0f;
         if (zoom > room / (float)shown.h) zoom = room / (float)shown.h;
@@ -1366,22 +1548,26 @@ static void ships_side(int unit, int vh, int vph, int side_x, int side)
 }
 
 /* the percentage on a refilling bar */
-static void draw_recharge(void *device, int turn, int width, int height, int picture_height)
+
+/* The same percentages over the game's own four panels at the foot of the
+   playzone, which is centred on the screen however the frame is shown. The
+   panels' middles are 150 apart, 408 below the middle of the playzone. */
+static void draw_panel_recharge(void *device, int turn, int width, int height, float scale)
 {
     const u8 *me = player();
-    int zoom, left, top, n, wide = turn & 1 ? height : width;
-    if (!me || !ship_rows(turn, width, height, picture_height, &zoom, &left, &top) ||
-        !load_font(device, wide / 34)) return;
+    int wide = turn & 1 ? height : width, tall = turn & 1 ? width : height;
+    int stage = *(const volatile int *)((const u8 *)GetModuleHandleW(0) + STAGE_RVA), n;
+    if (!me || !g_font || !g_panel || !g_staged || stage < 1 || stage > 5) return;
     M2(device, 57 /* SetRenderState */, 27 /* alpha blending */, 1);
     M3(device, 69 /* SetSamplerState */, 0, 5 /* magnify */, 1 /* point */);
     M3(device, 69, 0, 6 /* shrink */, 1);
     for (n = 0; n < 4; n++) {
         char number[16];
-        int x, y = top + n * g_pitch + 9 * zoom / 2 - g_font_size * 63 / 100;
-        x = *(const volatile int *)(me + SHIP_REFILL + 4 * n);
-        if (x < 0 || x >= SHIP_FULL) continue; /* ready, or in use */
-        wsprintfA(number, "%d.%d%%", x / 1000, x / 100 % 10);
-        x = left + 33 * zoom + 45 * zoom / 2 - text_width(number) / 2;
+        int refill = *(const volatile int *)(me + SHIP_REFILL + 4 * n), x, y;
+        if (refill < 0 || refill >= SHIP_FULL) continue; /* ready, or in use */
+        wsprintfA(number, "%d.%d%%", refill / 1000, refill / 100 % 10);
+        x = wide / 2 + (int)((n * 150 - 225 + g_shake_x) * scale) - text_width(number) / 2;
+        y = tall / 2 + (int)((408 + g_shake_y) * scale) - g_font_size * 63 / 100;
         text(device, number, x + 2, y + 2, 0xFF000000UL, turn, width, height);
         text(device, number, x, y, 0xFFFFFFFFUL, turn, width, height);
     }
@@ -1403,7 +1589,7 @@ static int finish_frame(void *device)
     if (!back) return 0;
     if (redraw) M5(device, 34 /* StretchRect */, back, 0, g_copy_surface, 0, 0);
     if (!g_playing) g_hp = -1;
-    else if (redraw && g_gadgets) read_enemy_health(device, back);
+    else if (redraw && g_gadgets) read_enemy_health(device, back), find_panels(device, back);
     if (redraw && g_playzone) look_for_wide_screen(device, back);
     if (chain) M3(g_chain, 5 /* GetBackBuffer */, 0, 0, &target);
     M0(g_state, 4 /* Capture */);
@@ -1476,7 +1662,6 @@ static int finish_frame(void *device)
                     draw_logo(device, 0, unit, tall_v, vph);
                     g_side = 0;
                     ships_side(unit, tall_v, vph, side_x, side);
-                    draw_ships(device, 0, unit, tall_v, vph);
                     g_ox = 0;
                     g_oy = 350 * unit / 1080; /* under the logo and the gauges */
                     g_spread = 1;
@@ -1489,7 +1674,6 @@ static int finish_frame(void *device)
                     g_oy = 0;
                 } else {
                     draw_leader(device, turn, (int)width, (int)height, tall);
-                    draw_ships(device, turn, (int)width, (int)height, tall);
                     draw_fairies(device, turn, (int)width, (int)height, tall);
                     draw_gadgets(device, turn, (int)width, (int)height, tall);
                     draw_logo(device, turn, (int)width, (int)height, tall);
@@ -1526,11 +1710,13 @@ static int finish_frame(void *device)
                 g_spread = 0;
                 g_oy = 0;
                 ships_side(unit, tall_v, vph, side_x, side);
-                draw_recharge(device, 0, unit, tall_v, vph);
+                draw_items(device, 0, unit, tall_v, vph);
                 g_ox = 0;
+                draw_panel_recharge(device, 0, (int)width, (int)height, scale);
             } else {
                 draw_carriers(device, g_rotation / 90 & 3, (int)width, (int)height, tall);
-                draw_recharge(device, g_rotation / 90 & 3, (int)width, (int)height, tall);
+                draw_items(device, g_rotation / 90 & 3, (int)width, (int)height, tall);
+                draw_panel_recharge(device, g_rotation / 90 & 3, (int)width, (int)height, scale);
             }
         }
         M0(device, 42 /* EndScene */);

@@ -19,7 +19,7 @@ GADGETS
   Gadgets=1 under [Video] in senxin_shim.ini shows everything below; Gadgets=0
   hides it all. They need PlayzoneOnly=1. In TateMode they sit above and below
   the playzone, as described here; upright, the logo, gauges, fairies and joystick
-  go in the left bar and the ship panels and leader in the right.
+  go in the left bar and the change item clock and leader in the right.
 
   With the playzone on a turned monitor, the joystick and buttons you press show
   in the black bar under it during a game, with the fairies above the buttons and the logo at the right.
@@ -49,15 +49,19 @@ FAIRIES
 
 LEADER
   The character you are flying stands in the top right corner (your leader at
-  the start), with the ship panels to the left.
+  the start), with the change item clock to the left.
 
 LOGO
   The game's logo sits at the bottom right.
 
-SHIP PANELS
-  The top right shows the four ships' status, drawn from your own game's
-  graphics, with a percentage on a refilling bar and a gold frame on the ship
-  you're flying.
+CHANGE ITEM CLOCK
+  A, B, C and D sit dimmed round a clock at the top right. When a change item
+  is out, its letter is lit and the clock counts down the 3 seconds to the next
+  one.
+
+SHIP PERCENTAGES
+  A refilling ship's percentage shows on the game's own panels at the foot of
+  the playzone, and follows them when the screen shakes.
 
 CONTROLS (change them in senxin_shim.ini)
             Keyboard   Xbox pad
