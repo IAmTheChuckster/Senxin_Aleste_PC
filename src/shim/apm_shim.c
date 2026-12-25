@@ -219,7 +219,7 @@ int STD DllMain(HANDLE self, u32 reason, void *reserved)
 /* arcade controls the shim drives, and the APM input id of each (found by
    pressing them one at a time in the running game). Cabinet buttons 1-8 are
    ids 7-14; the game's Key Config decides what each one does */
-enum { UP, DOWN, LEFT, RIGHT, B1, B2, B3, B4, B5, B6, B7, B8, START, SERVICE, TEST, COIN, ACTIONS };
+enum { UP, DOWN, LEFT, RIGHT, B1, B2, B3, B4, B5, B6, B7, B8, START, SERVICE, TEST, COIN, MENU, ACTIONS };
 
 static const struct {
     const char *name, *pad, *joy, *key;
@@ -241,6 +241,7 @@ static const struct {
     {"Service", "RS", "0", "70", 1},
     {"Test",    "LS", "0", "71", 0},
     {"Coin",    "LT", "9", "35", -1}, /* not an input of the cabinet's: adds a credit */
+    {"ConsoleMode", 0,    "0", "72", -1}, /* nor this: opens the game's main menu */
 };
 
 static const char DEFAULT_INI[] =
@@ -316,6 +317,8 @@ static const char DEFAULT_INI[] =
 "\r\n"
 "Start=START\r\n"
 "Coin=LT\r\n"
+"; ConsoleMode = open the main menu from the title screens (empty = no button)\r\n"
+"ConsoleMode=\r\n"
 "\r\n"
 "Service=RS\r\n"
 "Test=LS\r\n"
@@ -338,6 +341,7 @@ static const char DEFAULT_INI[] =
 "Button8=8\r\n"
 "Start=10\r\n"
 "Coin=9\r\n"
+"ConsoleMode=0\r\n"
 "Service=0\r\n"
 "Test=0\r\n"
 "\r\n"
@@ -363,6 +367,8 @@ static const char DEFAULT_INI[] =
 "\r\n"
 "Start=31\r\n"
 "Coin=35\r\n"
+"; F3 = open the main menu from the title screens\r\n"
+"ConsoleMode=72\r\n"
 "\r\n"
 "Service=70\r\n"
 "Test=71\r\n"
@@ -2008,6 +2014,54 @@ static u32 injected(void)
     return mask;
 }
 
+/* The arcade game carries a home version's main menu that it never opens. Its
+   main task runs on a step number: on the title and demo screens, move it to
+   the menu's step. */
+#define MAIN_TASK_RVA 0xBF0EC4
+#define STEP_ATTRACT  0x6E    /* the title and demo steps run from here */
+#define STEP_STARTING 0xFA    /* to below here */
+#define STEP_MENU     0x834
+
+/* The menu's Credit screen plays a track that is in none of the three music
+   banks, and the game reads the missing bank's name and crashes. This takes
+   the place of its bank lookup and falls back to the first bank. */
+#define TRACK_BANK_RVA   0x1E50
+#define BANK_NAMES_RVA   0x1D17E0 /* "bgm1", "bgm2", "bgm3" */
+
+static const char *STD track_bank(u32 n)
+{
+    const char *const *bank = (const char *const *)((u8 *)GetModuleHandleW(0) + BANK_NAMES_RVA);
+    if ((n >= 8 && n <= 15) || (n >= 0x26 && n <= 0x33)) return bank[1];
+    if ((n >= 0x10 && n <= 0x17) || (n >= 0x34 && n <= 0x41)) return bank[2];
+    return bank[0];
+}
+
+static void fix_credit_crash(void)
+{
+    static const u8 expected[8] = {0x56, 0x8B, 0x74, 0x24, 0x08, 0x57, 0x33, 0xFF};
+    u8 *at = (u8 *)GetModuleHandleW(0) + TRACK_BANK_RVA;
+    u32 old;
+    int i;
+    for (i = 0; i < 8; i++)
+        if (at[i] != expected[i]) return; /* done already, or another version */
+    if (!VirtualProtect(at, 5, 0x40 /* execute, read and write */, &old)) return;
+    *(volatile u32 *)(at + 1) = (u32)(int)track_bank - (u32)(int)(at + 5);
+    at[0] = 0xE9; /* jmp */
+    VirtualProtect(at, 5, old, &old);
+}
+
+static void open_menu(void)
+{
+    u8 *task = *(u8 *volatile *)((u8 *)GetModuleHandleW(0) + MAIN_TASK_RVA);
+    volatile int *step;
+    if (!task) return;
+    step = (volatile int *)(task + 0x28);
+    if (*step < STEP_ATTRACT || *step >= STEP_STARTING) return;
+    fix_credit_crash();
+    *step = STEP_MENU;
+    log_line("main menu");
+}
+
 static void poll_input(void)
 {
     static int loaded;
@@ -2038,6 +2092,12 @@ static void poll_input(void)
             if (g_coin_hook) g_coin_hook(1);
         }
         coin_was = coin;
+    }
+    {
+        static int menu_was;
+        int menu = (held >> MENU & 1) || (injected() >> (IDS - 1) & 1);
+        if (menu && !menu_was) open_menu();
+        menu_was = menu;
     }
     g_now = now | injected();
 }

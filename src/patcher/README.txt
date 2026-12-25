@@ -54,6 +54,11 @@ LEADER
 LOGO
   The game's logo sits at the bottom right.
 
+MAIN MENU
+  Press F3 on the title or demo screens for the menu the arcade game never
+  shows: Game Start, Score Attack, Ranking, Replay, Training, Config, Credit,
+  Title and Exit Game. For a pad button, set ConsoleMode= under [Pad].
+
 CHANGE ITEM CLOCK
   A, B, C and D sit dimmed round a clock at the top right. When a change item
   is out, its letter is lit and the clock counts down the 3 seconds to the next
@@ -76,6 +81,7 @@ CONTROLS (change them in senxin_shim.ini)
   Button 8  F          BACK
   Start     1          Start
   Coin      5          LT      (insert before Start; FreePlay=1 for free play)
+  ConsoleMode F3               (main menu, from the title screens)
   Test      F2         LS
   Quit      Esc
 

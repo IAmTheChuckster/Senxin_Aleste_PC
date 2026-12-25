@@ -94,6 +94,10 @@ Real gamepads (XInput and WinMM), sound output, a full clear, replay saving.
 - Destroying enemies adds to both (VA 0x458566). The game's debug menu calls them CHANGE/BOMB CARRIER (0-100).
 - Drawn by `draw_carriers` after the scanlines, in Calibri rendered to a texture with GDI.
 
+## Main menu
+
+The main task is at `*(exe+0xBF0EC4)` and runs on a step number at `+0x28`. Steps 0x6E to 0xF9 are the title and demo screens (0xC58 on is a started game); step 0x834 opens a home version's main menu, which the arcade flow never reaches. The shim's ConsoleMode key writes it. Its Credit screen crashed: the lookup at `exe+0x1E50` from track number to bank name (`bgm1` to `bgm3`) returns null for that track; the shim replaces it, when the menu is first opened, with one that falls back to `bgm1`. A `*** DEBUG MENU ***` text table is also in the exe (0x6A6204), but nothing was found that refers to it.
+
 ## Change item clock
 
 Game objects are tasks in one chain ordered by priority; `exe+0x5272C4` ends the items' run and they are walked backwards from it (`+0x0C`), tagged `ITEM` at `+8`, data at `+0x50`. A change item is type 10 (`+0x1E8`); `+0x2B0` is its letter (0 to 3) and `+0x1BC` the frames until the next one, from 180. The letter of the ship being flown is skipped. Icons: `fighter_0.png` at x 626, 662, 730, 822, y 930, 32x32.
