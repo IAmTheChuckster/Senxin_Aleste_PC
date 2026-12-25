@@ -135,6 +135,8 @@ static int g_border, g_playzone, g_mode, g_rotation, g_window_scale, g_monitor, 
 static int g_scanlines, g_scan_strength, g_scan_spacing, g_scan_thickness, g_scan_direction;
 static int g_free_play = 1, g_force_test, g_credits;
 static int g_gadgets, g_playing;
+static int g_staged; /* the stage clock has restarted since this run began */
+static int g_pitch;  /* from one ship panel row to the next, in screen pixels */
 static void *g_bar, *g_bar_copy; /* the game's enemy health bar, read back */
 static int g_fairies; /* bit n: stage n+1's fairy has been picked up this run */
 static u32 g_now; /* bit n = APM input n held this frame */
@@ -831,7 +833,7 @@ static void draw_gadgets(void *device, int turn, int width, int height, int pict
     /* turned: the joystick at the left with the buttons next to it, leaving the
        right to the logo; upright: spread across the side bar */
     left = g_spread ? (wide - 171 * zoom) / 2 : 12 * zoom;
-    up = top + bar - 57 * zoom; /* low, to leave the logo its room */
+    up = top + bar - (g_spread ? 57 : 61) * zoom; /* low, to leave the logo its room */
 
     M3(device, 67 /* SetTextureStageState */, 0, 5 /* ALPHAARG1 = texture */, 2);
     M2(device, 57 /* SetRenderState */, 27 /* alpha blending */, 1);
@@ -843,7 +845,7 @@ static void draw_gadgets(void *device, int turn, int width, int height, int pict
     stick = &g_stick[dy + 1][dx + 1];
     /* every frame stands on the same base, which sits at its foot */
     x = dx < 0 ? 40 - stick->w : 0;
-    y = 54 - stick->h;
+    y = (g_spread ? 54 : 56) - stick->h;
     sprite(device, stick, left + x * zoom, up + y * zoom, zoom, turn, width, height);
     for (i = 0; i < 4; i++) {
         const Sprite *b = &g_button[i][g_now >> ids[i] & 1];
@@ -996,6 +998,8 @@ static u32 gauge_colour(int t)
 /* The player's numbers in the running game (1.02.00), or 0 between games. */
 #define PLAYER_RVA    0x526F38
 #define ENERGY        0x1FC    /* the power up gauge, 0 to 10000 */
+#define BLOW_WAIT     0x900    /* frames until blow can be used again */
+#define BLOW_FULL     300      /* what using it sets that to */
 #define SHIP_REFILL   0x264    /* four of them, TYPE-A first; 100000 is full */
 
 static const u8 *player(void)
@@ -1068,36 +1072,38 @@ static void read_enemy_health(void *device, void *back)
 /* at the top left of the black bar above the picture */
 static void draw_carriers(void *device, int turn, int width, int height, int picture_height)
 {
-    static const char *const label[5] = {"CHARACTER CHANGE", "BOMB", "POWER UP", "ENEMY HEALTH",
-                                          "STAGE PROGRESS"};
+    static const char *const label[6] = {"CHARACTER CHANGE", "BOMB", "POWER UP", "BLOW",
+                                         "ENEMY HEALTH", "STAGE PROGRESS"};
     static const u32 rva[2] = {CHANGE_CARRIER_RVA, BOMB_CARRIER_RVA};
     int wide = turn & 1 ? height : width, tall = turn & 1 ? width : height;
     int top = (tall - picture_height) / 2, size = wide / 34;
     int margin, bar_x, bar_w, bar_h, line, i, row = 0;
-    int ship_zoom, ship_left, ship_top, first = 0, last = 0;
+    int first = 0, last = 0;
     const u8 *game = (const u8 *)GetModuleHandleW(0), *me = player();
-    if (size < 10 || top < size * 27 / 4 || !load_font(device, size)) return;
+    if (size < 10 || top < size * 31 / 4 || !load_font(device, size)) return;
     margin = g_spread ? size / 2 : size / 5;
     bar_x = margin + text_width(label[0]) + size / 2, bar_w = wide * 21 / 100;
     bar_h = size * 9 / 10;
     line = size > 24 ? 2 : 1;
-    /* turned: the five rows run from the middle of TYPE-A's to the middle of TYPE-D's */
-    if (!g_spread && ship_rows(turn, width, height, picture_height, &ship_zoom, &ship_left, &ship_top)) {
-        first = ship_top + 7 * ship_zoom / 2;
-        last = ship_top + 45 * ship_zoom - 7 * ship_zoom / 2;
+    /* turned: the six rows use the whole bar, level with the ship panels */
+    if (turn & 1) {
+        first = 5 + bar_h / 2;
+        last = top - 5 - bar_h / 2;
     }
 
     M2(device, 57 /* SetRenderState */, 27 /* alpha blending */, 1);
     M3(device, 69 /* SetSamplerState */, 0, 5 /* magnify */, 1 /* point */);
     M3(device, 69, 0, 6 /* shrink */, 1);
-    for (i = 0; i < 5; i++) {
+    for (i = 0; i < 6; i++) {
         int value, full, y, by, t, fill, half = bar_w / 2;
         char number[16];
         if (i < 2) {
             value = *(const volatile int *)(game + rva[i]), full = CARRIER_FULL;
         } else if (i == 2) {
             value = me ? *(const volatile int *)(me + ENERGY) : 0, full = 10000;
-        } else if (i == 3) {
+        } else if (i == 3) { /* full when it can be used; empty until stage 1 is running */
+            value = me && g_staged ? BLOW_FULL - *(const volatile int *)(me + BLOW_WAIT) : 0, full = BLOW_FULL;
+        } else if (i == 4) {
             value = g_hp < 0 ? 0 : g_hp, full = 1000;
         } else {
             int stage = *(const volatile int *)(game + STAGE_RVA);
@@ -1105,10 +1111,12 @@ static void draw_carriers(void *device, int turn, int width, int height, int pic
             if (stage >= 1 && stage <= 5) {
                 full = STAGE_FULL[stage - 1];
                 value = *(const volatile int *)(game + CLOCK_RVA);
-                value = value < 0 ? 0 : value > full ? full : value;
+                /* before the stage restarts it, the clock holds an old reading */
+                if (value < 10) g_staged = 1;
+                value = !g_staged || value < 0 ? 0 : value > full ? full : value;
             }
         }
-        y = last ? first + row++ * (last - first) / 4 - size * 63 / 100
+        y = last ? first + row++ * (last - first) / 5 - size * 63 / 100
                  : margin / 2 + row++ * size * 5 / 4;
         by = y + size * 63 / 100 - bar_h / 2; /* level with the capitals */
         if (value < 0 || value > full) continue;
@@ -1125,9 +1133,10 @@ static void draw_carriers(void *device, int turn, int width, int height, int pic
             flat(device, bar_x + half, by, bar_x + fill, by + bar_h,
                  gauge_colour(500), gauge_colour(t), turn, width, height);
         wsprintfA(number, "%d.%d%%", t / 10, t % 10);
-        text(device, label[i], margin, y, 0xFFFFFFFFUL, turn, width, height);
+        /* right justified, up against the bars */
+        text(device, label[i], margin + text_width(label[0]) - text_width(label[i]), y, 0xFFFFFFFFUL, turn, width, height);
         /* in the middle of the bar, with a shadow so it reads over any part of the fill */
-        if (i == 3 && g_hp < 0) continue; /* no big enemy */
+        if (i == 4 && g_hp < 0) continue; /* no big enemy */
         t = bar_x + (bar_w - text_width(number)) / 2;
         text(device, number, t + line, y + line, 0xFF000000UL, turn, width, height);
         text(device, number, t, y, 0xFFFFFFFFUL, turn, width, height);
@@ -1147,7 +1156,7 @@ static void draw_fairies(void *device, int turn, int width, int height, int pict
 {
     int wide = turn & 1 ? height : width, tall = turn & 1 ? width : height;
     int size = wide / 34;
-    int under = size / 4 + 5 * size * 5 / 4; /* below the five gauges */
+    int under = size / 4 + 6 * size * 5 / 4; /* below the six gauges */
     int foot = (tall + picture_height) / 2, i;
     /* turned, in step with the joystick and buttons: their pixels per art pixel */
     int step = (tall - foot) / 58 < wide / 172 ? (tall - foot) / 58 : wide / 172;
@@ -1166,7 +1175,7 @@ static void draw_fairies(void *device, int turn, int width, int height, int pict
             sprite(device, &g_fairy[i], gap + i % 3 * across + i / 3 * (across / 2),
                    under + i / 3 * 31 * big, zoom, turn, width, height);
         } else {
-            sprite(device, &g_fairy[i], (53 + 21 * i) * step, foot + 5 * step, zoom, turn, width, height);
+            sprite(device, &g_fairy[i], (64 + 19 * i) * step, foot + 6 * step, zoom, turn, width, height);
         }
     }
     g_tint = 0xFFFFFFFFUL;
@@ -1230,7 +1239,7 @@ static void draw_logo(void *device, int turn, int width, int height, int picture
     M3(device, 69, 0, 6 /* shrink */, 1);
     sprite(device, &logo,
            g_side ? g_side - (int)(logo.w * zoom) / 2 : wide - (int)(logo.w * zoom) - 2,
-           g_side ? wide / 45 : top + 2,
+           g_side ? wide / 45 : top + (bar - (int)(logo.h * zoom)) / 2, /* middle of the bar */
            zoom, turn, width, height);
     M2(device, 57, 27, 0);
     M3(device, 67, 0, 5, 0);
@@ -1248,6 +1257,8 @@ static int ship_rows(int turn, int width, int height, int picture_height,
     *zoom = z;
     *left = wide - (FIGURE_W * wide / 1080 + 4) - 78 * z;
     *top = (bar - 45 * z) / 2;
+    g_pitch = 12 * z;
+    if (turn & 1 && bar - 10 >= 45 * z) *top = 4, g_pitch = (bar - 8 - 9 * z) / 3;
     return 1;
 }
 
@@ -1272,7 +1283,7 @@ static void draw_ships(void *device, int turn, int width, int height, int pictur
     M3(device, 69 /* SetSamplerState */, 0, 5 /* magnify */, 1 /* point */);
     M3(device, 69, 0, 6 /* shrink */, 1);
     for (n = 0; n < 4; n++) {
-        int y = top + n * 12 * zoom, box = left + 33 * zoom;
+        int y = top + n * g_pitch, box = left + 33 * zoom;
         /* before the game has loaded the ships: empty boxes */
         int refill = me ? *(const volatile int *)(me + SHIP_REFILL + 4 * n) : 0;
         /* the label: a rounded pill, 30 by 9 */
@@ -1366,7 +1377,7 @@ static void draw_recharge(void *device, int turn, int width, int height, int pic
     M3(device, 69, 0, 6 /* shrink */, 1);
     for (n = 0; n < 4; n++) {
         char number[16];
-        int x, y = top + n * 12 * zoom + 9 * zoom / 2 - g_font_size * 63 / 100;
+        int x, y = top + n * g_pitch + 9 * zoom / 2 - g_font_size * 63 / 100;
         x = *(const volatile int *)(me + SHIP_REFILL + 4 * n);
         if (x < 0 || x >= SHIP_FULL) continue; /* ready, or in use */
         wsprintfA(number, "%d.%d%%", x / 1000, x / 100 % 10);
@@ -1467,7 +1478,7 @@ static int finish_frame(void *device)
                     ships_side(unit, tall_v, vph, side_x, side);
                     draw_ships(device, 0, unit, tall_v, vph);
                     g_ox = 0;
-                    g_oy = 390 * unit / 1080; /* under the logo and the gauges */
+                    g_oy = 350 * unit / 1080; /* under the logo and the gauges */
                     g_spread = 1;
                     draw_fairies(device, 0, unit, tall_v, vph);
                     g_spread = 0;
@@ -1509,7 +1520,7 @@ static int finish_frame(void *device)
         if (g_gadgets && g_playing && !g_wide && redraw) { /* after the scanlines: text stays clear */
             int tall = (int)(shown_height() * scale);
             if (side) {
-                g_oy = 334 * unit / 1080; /* under the logo */
+                g_oy = 294 * unit / 1080; /* under the logo */
                 g_spread = 1;
                 draw_carriers(device, 0, unit, tall_v, vph);
                 g_spread = 0;
@@ -1976,7 +1987,7 @@ EXPORT u8 STD Sequence_beginPlay(u32 a, u32 b, u32 c, u32 d, u32 e)
     (void)a; (void)b; (void)c; (void)d; (void)e;
     TRACE();
     g_playing = pay();
-    if (g_playing) g_fairies = 0; /* a new run */
+    if (g_playing) g_fairies = 0, g_staged = 0; /* a new run */
     return (u8)g_playing;
 }
 
@@ -1986,6 +1997,7 @@ EXPORT u8 STD Sequence_continuePlay(u32 a, u32 b, u32 c, u32 d, u32 e, u32 f, u3
     TRACE();
     if (!pay()) return 0;
     g_playing = 1;
+    g_staged = 0;
     return 1;
 }
 

@@ -108,7 +108,11 @@ The game's bar is at frame x 1293, y 114-908: orange (255,163,0) is left, (75,13
 
 ## Stage progress
 
-The stage's clock is the int at RVA 0xAC32D4; the spawn index is at 0xACB12C. Each stage has a table of 36-byte records {type, param, time, x, y, ...}, ending where the second int is -1: tables at VA 0x5D6CE0 (stage 0), 0x5EAD60, 0x5FF0B0, 0x6151A0, 0x62B2C0 and 0x6429D0 (stages 1-5). Type 134 is the boss WARNING task (0x4ADCF0), at 5753, 7180, 11977, 15300 and 21300; the boss itself is the last record. The bar is clock / warning time. Read from the code and checked early in stage 1 only.
+The stage's clock is the int at RVA 0xAC32D4; the spawn index is at 0xACB12C. Each stage has a table of 36-byte records {type, param, time, x, y, ...}, ending where the second int is -1: tables at VA 0x5D6CE0 (stage 0), 0x5EAD60, 0x5FF0B0, 0x6151A0, 0x62B2C0 and 0x6429D0 (stages 1-5). Type 134 is the boss WARNING task (0x4ADCF0), at 5753, 7180, 11977, 15300 and 21300; the boss itself is the last record. The bar is clock / warning time. Read from the code and checked early in stage 1 only. The clock also runs in the tutorial (stage 0) and keeps that value until stage 1 resets it, so the shim shows 0 until it has seen the clock below 10 in stages 1-5.
+
+## Blow cool-off
+
+Player data `+0x900` is set to 300 when blow is used (`exe+0x54282`) and counts down once a frame. The bar is 300 minus that.
 
 ## Leader figure
 

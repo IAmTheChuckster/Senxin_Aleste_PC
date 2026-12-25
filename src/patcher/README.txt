@@ -22,7 +22,7 @@ GADGETS
   go in the left bar and the ship panels and leader in the right.
 
   With the playzone on a turned monitor, the joystick and buttons you press show
-  in the black bar under it during a game, with the fairies above the buttons.
+  in the black bar under it during a game, with the fairies above the buttons and the logo at the right.
 
 GAUGES
   The bars above the playzone show how full the character change and bomb
@@ -31,12 +31,16 @@ GAUGES
 POWER UP
   A third bar under those shows the power up gauge.
 
+BLOW
+  A fourth bar is full when blow can be used, and refills over 5 seconds after
+  you use it.
+
 ENEMY HEALTH
-  A fourth bar shows the health of the big enemy being fought, the same as the
+  A fifth bar shows the health of the big enemy being fought, the same as the
   game's bar on the right.
 
 STAGE PROGRESS
-  A fifth bar runs from 0% at the start of a stage to 100% when the boss WARNING
+  A sixth bar runs from 0% at the start of a stage to 100% when the boss WARNING
   comes up.
 
 FAIRIES
