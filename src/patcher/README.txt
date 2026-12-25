@@ -1,0 +1,65 @@
+Senxin Aleste PC shim
+
+INSTALL
+1. Make a copy of your Senxin Aleste game folder (the one with senxin_aleste_apm3.exe).
+2. Copy apm_x86.dll and senxin_shim.ini into the copy. Say yes to replacing apm_x86.dll.
+3. Run senxin_aleste_apm3.exe in the copy.
+
+Needs the DirectX 9 end-user runtime (d3dx9_43.dll, xinput1_3.dll).
+
+SETTINGS
+  senxin_shim.ini explains each one: window with or without a border, borderless or exclusive fullscreen,
+  playzone only, rotation, window scale, monitor, frame limiter, scanlines, free play or coins.
+  It is written again if you delete it.
+
+  If you turn on Scanlines, also set DISP_SCANLINE=0 in the game's config.txt,
+  or the game's own lines clash with them.
+
+GADGETS
+  With the playzone on a turned monitor, the joystick and buttons you press show
+  in the black bar under it during a game. Set Inputs=0 under [Gadgets] to hide them.
+
+GAUGES
+  The bars above the playzone show how full the character change and bomb
+  gauges are. Set Carriers=0 under [Gadgets] to hide them.
+
+POWER UP
+  A third bar under those shows the power up gauge. Set PowerUp=0 to hide it.
+
+ENEMY HEALTH
+  A fourth bar shows the health of the big enemy being fought, the same as the
+  game's bar on the right. Set EnemyHealth=0 to hide it.
+
+FAIRIES
+  Five faint fairies under the bars, one a stage; each turns solid when you pick
+  it up. Set Fairies=0 under [Gadgets] to hide them.
+
+LEADER
+  The character you are flying stands in the top right corner (your leader at
+  the start), with the ship panels to the left. Set Leader=0 under [Gadgets] to hide the figure.
+
+LOGO
+  The game's logo sits at the bottom right. Set Logo=0 under [Gadgets] to hide it.
+
+SHIP PANELS
+  The top right shows the four ships' status, drawn from your own game's
+  graphics, with a percentage on a refilling bar and a gold frame on the ship
+  you're flying. Set Ships=0 under [Gadgets] to hide them.
+
+CONTROLS (change them in senxin_shim.ini)
+            Keyboard   Xbox pad
+  Move      Arrows     D-pad / left stick
+  Button 1  Z          X     shot
+  Button 2  X          Y     power up
+  Button 3  C          RB    rapid shot
+  Button 4  A          LB
+  Button 5  V          A     blow
+  Button 6  S          B
+  Button 7  D          RT
+  Button 8  F          BACK
+  Start     1          Start
+  Coin      5          LT      (insert before Start; FreePlay=1 for free play)
+  Test      F2         LS
+  Quit      Esc
+
+No game files are included.

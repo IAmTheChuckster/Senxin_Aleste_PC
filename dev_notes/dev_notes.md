@@ -1,162 +1,112 @@
-# developer notes — [game]
+# developer notes — Senxin Aleste PC
 
-Everything needed to rebuild this project, understand why it is built this way, and keep it updated. Add to this file whenever a patch, tool or finding changes (see [Keeping these notes updated](#keeping-these-notes-updated)).
+## Layout
 
-## Current State (Build 0)
+| Path | Role |
+|------|------|
+| `src\shim\apm_shim.c` | The replacement `apm_x86.dll` |
+| `src\tools\pe.py` | Strings, import call sites and disassembly of the game exe (needs `llvm-objdump`) |
+| `build.ps1` | Builds the DLL into `work\build\` and installs it into `roms\Senxin Aleste` |
+| `roms\` | Your dump. Git-ignored, never modified |
+| `roms\`, `work\` | Your game folder (where the shim runs) and scratch. Git-ignored |
 
-**Build 0 = Template State.** On GitHub the repository is a generic template with placeholder values (`[game]`, `[romset]`, etc.). `index.html` and `mister/example.mra` do not match each other and describe no real project.
+Keep everything inside the repo; nothing should be written to AppData.
 
-**Provenance:** the template's architecture was distilled from a working CAVE `cv1k` implementation, which proved out the hard parts — program ROM interleaving, EEPROM patching, checksum fill, and MRA embedding.
+The template files (`index.html`, `patch.py`, `mister\`) are not used by this project.
 
-### File Locations & Responsibilities
+## Game
 
-| File | Location | Role |
-|------|----------|------|
-| `index.html` | `[repo]\index.html` | **Primary patcher (web)** — browser-based UI + patching logic. Starts as a reference copy from another project. |
-| `patch.py` | `[repo]\patch.py` | **Python CLI patcher** — **required for every project**, from Build 1. Implemented in `src/patch.py` and deployed to repo root. Must mirror `index.html` exactly (same constants, patch table, interleave/checksum logic) and produce an output ZIP with the same filenames and CRCs; any divergence is a bug. The ZIPs themselves do not need to be identical. Supports `--write-web` to regenerate `index.html`'s CONFIGURATION block from the `.mra` and patch data. Ships as an empty file. |
-| `mister/[game].mra` | `[repo]\mister\` | **MiSTer core definition** — the real file is placed here before the project starts (see [MRA as Source of Truth](#mra-as-source-of-truth)). `example.mra` is only there for GitHub; do not use it as a source for the game. |
-| `dev_notes/dev_notes.md` | `[repo]\dev_notes\` | **These notes.** |
-| `src/` | `[repo]\src\` | **Patch scripts you create** (CLI patcher, helpers, patch generators). Tracked in git. Not for ROM files. |
-| `roms/` | `[repo]\roms\` | **Source romset.** Git-ignored. |
-| `.claude/` | `[repo]\.claude\` | Claude temp/work files. Git-ignored. |
-| `work/` | `[repo]\work\` | Your scratch folder. Git-ignored. |
+- 32-bit Windows exe (M2, 2021), Sega ALLS APM3. Imports 41 functions from `apm_x86.dll`, all stdcall.
+- `-a` is the normal game, `-t` the game's test menu.
+- It has its own `SHGetSpecialFolderPathW` call; the shim redirects that import to `userdata` in the game folder.
+- Saves (`save.dat`, `ranking_*.dat`, `replay\`) and `config.txt` are written next to the exe.
 
-## Starting a New Project
+## Things the game requires from APM
 
-Start with the game's real `.mra` in `[repo]\mister\` and a reference web patcher from another project as `index.html`. Every game-specific value in that patcher belongs to the other game until you replace it, so work through this whole list. The constants named below live in the CONFIGURATION section at the top of `<script id="core">`.
+- `System_getKeychipId` returns two 17-wchar strings. The one at offset 17 must be **11 characters**,
+  or startup fails with `SDL2_wheel_APMInitAfterFramework() == false` in `Log.txt`. A dummy value is used.
+- `System_getAppRootPath` is a wide string with a trailing backslash.
+- `Core_exitGame(1)` is the Test switch. The shim relaunches with `-t`, and relaunches with `-a` on leaving.
 
-1. **Check the `.mra`** — confirm the real core definition is in place and read the game name, ROM list, CRCs and `<rom zip="...">` from it. Also review the reference patcher's logic (interleave, footer, checksums, EEPROM handling), not just its constants, since it was written for a different game.
-2. **Set the identity constants** — `GAME_NAME`, `GAME_SHORT`, `ROMSET_NAME`, `PATCHED_ZIP_NAME` (must equal the `.mra` `<rom zip="...">` value), `MRA_NAME` (must equal the `.mra` filename).
-3. **Set `BUILD = 1`** — the template ships at `0`.
-4. **Fill `FILES`** — name, size and CRC32 for each file in the original romset.
-5. **Fill `PATCHED`** — the files that get patched, and `OUT_NAMES` — their renamed output names.
-6. **Fill `PATCHES`** — byte-level patches as `[address, old hex, new hex, description]`. Add `FOOTER` and `CHECKSUM_FILL` if the game needs them.
-7. **Set `MRA_TEMPLATE`** — a direct copy of the `.mra` file content.
-8. **Implement `patch.py`** — see the file table above.
-9. **Update the `.mra` `<name>`** — date and build number (see [MRA Date Field](#mra-date-field)).
-10. **Add the source romset** to `[repo]\roms\` and run [Testing](#testing).
-11. **Update `README.md`** — project details (game, patch description, MAME version tested), and replace the template bullets in Change Notes with a **Build 1** entry.
-12. **Update this file's** current-state sections.
+## Video
 
-## Patcher Notes
+The shim hooks `Direct3DCreate9`, then `CreateDevice`, `Reset` and `Present`.
 
-- **File matching is by CRC32 + size, not by name.** The `.mra`'s part names generally differ from the source romset's file names — for example, a `cv1k` `.mra` may name its parts `cv01-u34fever.bin` while the MAME source ships `cv01-u34.bin`. `index.html`'s `pickEntries()` already falls back to a CRC match for exactly this case; `patch.py` must match that behaviour.
-- **Names inside the output ZIP come from the `.mra`**, not from the source romset. That is what makes MiSTer able to find the parts. In the current design this is the `OUT_NAMES` map (source name → `.mra` part name).
+- Rotation and borderless draw the frame onto an extra swap chain the size of the window (windowed
+  devices only). Scanlines are drawn last, on whatever reaches the screen. These objects are released
+  before every `Reset`.
+- `PlayzoneOnly` shows the middle 672x864 of the 1920x1080 frame (224x288 at 3x). Menus and gameplay
+  fit it. The Aime question and "starting the game" screens are about 1700 wide: the game leaves the
+  strips beside the playzone black otherwise, so the shim reads six pixels there each frame and shows
+  the whole frame while all are lit.
+- Exclusive fullscreen has no extra swap chain: rotation and crop copy the back buffer to a texture and
+  redraw onto it.
+- An ini without `PlayzoneOnly` is from an older shim and is rewritten, keeping its values.
+- Scanline spacing and thickness are rounded to whole screen pixels; fractions gave uneven lines. The
+  game's `DISP_SCANLINE=1` adds a second set that clashes with the shim's.
+- The bottom "Aime play is not available" line is a UTF-8 string at exe RVA 0x26748c; the shim empties
+  it in memory. It would also go away if `AllnetAuth_isGood` and `Aime_isDBAlive` returned true, but that
+  could make the game offer card login.
+- The game's own `DISP_ROTATION` had no visible effect in `-a` mode, so the shim rotates.
 
-### Gotchas in the template `index.html`
+- The game calls `Reset` at the window's size whenever it changes, which crashed it (1x1 when minimised
+  in fullscreen). The shim swallows `WM_SIZE` and keeps the backbuffer at its first size.
+- The game advances one step per frame. Exclusive fullscreen ran at about 950 fps on the test PC despite
+  asking for vsync, so the shim limits frames itself.
+- With `SENXIN_DEBUG=1` the log records the measured frame rate every 5 seconds.
 
-A patcher copied from another project may differ; check these against the one in use.
+## Input ids (`Input_isOn`)
 
-1. **The footer patch always fires.** `applyPatches()` appends `footerPatch()` unconditionally. With `FOOTER = [0x000000, ""]` it throws `footer text too long`.
-2. **The build path requires two program ROMs.** `build()` throws `Need two program ROMs to patch` unless `PATCHED` has at least two entries.
-3. **The interleave code is game-specific.** `applyPatches()` hardcodes a two-file even/odd interleave, while a `cv1k` `.mra` such as `example.mra` declares `<interleave output="16">`.
-4. **`mraText()` cannot rewrite a part name that already carries the output name.** It builds its regex from the *source* name — `<part name="cv01-u34(?:patched)?\.bin"`. A `.mra` that already holds the output names is not matched, so its CRC is not refreshed and a stale value ships silently.
+0 Test, 1 Service, 2 Up, 3 Down, 4 Left, 5 Right, 6 Start, 7-14 cabinet buttons 1-8 (game defaults: 1 shot, 2 power up, 3 rapid, 5 blow)
+(cabinet buttons 1, 2, 3 and 5).
 
-## Testing
+## Debugging
 
-Run this on every project once `index.html` and `patch.py` are updated for the game.
+Set `SENXIN_DEBUG=1` before starting the exe. The shim then writes `senxin_shim.log` in the game folder (first call
+of each API) and holds down whatever input ids are listed in `senxin_inject.txt` there, which works
+without the window having focus. `Log=1` in the ini turns on the same.
 
-**Phase 1: source ROM (before any patching)**
+## Credits
 
-1. **Place the source romset** (`<romset>.zip`) in `[repo]\roms\`.
-2. **Copy it** to `\\wsl$\Ubuntu-24.04\home\mame_dev\mame\roms\`.
-3. **Run headless MAME** as `mame_dev`, using a build suited to the target hardware (PowerShell equivalent available):
-   ```bash
-   wsl -d Ubuntu-24.04 -u mame_dev /home/mame_dev/mame/bin/<mame_binary> <romset_name> -rompath /home/mame_dev/mame/roms -skip_gameinfo -str 10 -video none -sound none
-   ```
-4. **Confirm it boots and runs** — this proves the romset and MAME setup are good.
+With `FreePlay=0` the game appends `Credit_toString` to its own "CREDIT(S)" label, so return the number
+only. The coin hook from `Credit_setCoinInHook` plays the coin sound when called with `1`.
 
-**Phase 2: patched ROM**
+## Not yet tested
 
-5. **Open `index.html`** in a browser, load the romset, check all files pass CRC/SHA-1, and download the complete romset.
-6. **Run `python patch.py`** on the same source; its output ZIP must hold the same filenames and CRCs as the web patcher's.
-7. **Rename for MAME** — see [Output Naming](#output-naming--build-number).
-8. **Copy the renamed ZIP** to the WSL MAME roms folder and run it with the MAME setname, not the `.mra` `<setname>`.
-9. **Compare to the `.mra`** — CRCs, ROM names and interleave structure match, and the gameplay patches work.
-10. **Regression test** — compare source and patched behaviour (scores, mechanics, etc.), and check that MiSTer loads the `.mra` against the output ZIP.
+Real gamepads (XInput and WinMM), sound output, a full clear, replay saving.
 
-## Patch Update Workflow
+## Gadgets (input display)
 
-When a new patch or patcher change is made:
+- Drawn by `draw_gadgets` in viewer orientation in the bar under the picture, between
+  `Sequence_beginPlay` and `Sequence_endPlay` (so menus after Start show them too), not on wide screens.
+- Art is read at run time from `windata/resource/graphic/boot_0.png` and `boot_1.png` with d3dx9_43;
+  none is in the shim. Sprite rectangles are in `g_stick` (3x3 directions) and `g_button` (up/down).
+- In a window with a turned playzone the window is widened 38% to make the bars.
 
-1. **Update `index.html`** — `FILES`, `PATCHES`, `PATCHED`, `OUT_NAMES`, `MRA_TEMPLATE`, `BUILD`, `FOOTER`, `CHECKSUM_FILL`
-2. **Update `patch.py`** — apply identical changes
-3. **Update `mister/[game].mra`** — keep in sync with `MRA_TEMPLATE` (CRCs, `<name>` date/build)
-4. **Increment `BUILD`** — both patchers get the new build number
-5. **Verify** — run [Testing](#testing)
-6. **Commit** — see [Commit discipline](#commit-discipline)
-7. **Update `README.md` Change Notes** — add a Build entry
-8. **Update this file's** current-state sections
+## Item carrier gauges (game 1.02.00)
 
-## Output Naming & Build Number
+- Change carrier: int at RVA 0xC3621C. Bomb carrier: RVA 0xC361D8. 0 to 18000; at 18000 the item drops and it resets.
+- Per frame (function at VA 0x46aef0): change +6, +2 more if the value at 0xecb034 is 1 (taken to be the leader).
+  Bomb +2, +1 if 0xecb034 is 0, +2 while powered up; none of that in game mode 2 (0x1036258), which fills it from damage.
+- Destroying enemies adds to both (VA 0x458566). The game's debug menu calls them CHANGE/BOMB CARRIER (0-100).
+- Drawn by `draw_carriers` after the scanlines, in Calibri rendered to a texture with GDI.
 
-- **Output ZIP:** named **exactly** from the `.mra` `<rom zip="...">` attribute (e.g. `dfeveronfever.zip`), with no suffixes, prefixes or build numbers. `PATCHED_ZIP_NAME` must match it, or MiSTer will not pick up the file.
-- **Internal ROM names:** renamed to match the `.mra` `<part name="...">` entries (e.g. `cv01-u34.bin` → `cv01-u34fever.bin`).
-- **Compression:** Deflate. The browser's default level, as used by the template's `zipItems()`, is acceptable; it does not need to be maximum or match the source ZIP.
-- **MAME renaming:** MAME expects the original romset ZIP name and internal file names. Before testing in MAME, rename the output ZIP back to the MAME romset name, and its internal files too (e.g. `cv01-u34fever.bin` → `cv01-u34.bin`).
-- **Output MRA:** `[game].mra`, updated each build.
-- **`BUILD` constant:** starts at `0` (template) and goes up by 1 each patcher update. Used only in the MRA `<name>` field and patcher UI.
+## Ship panels
 
-## Rules
+Drawn from sprites, not copied from the screen (the game's panel shakes and flashes). `boot_1.png`: the TYPE labels at x 104+50n, y 445, 30x9. `boot_0.png`: gold frame 1276,2025 (30x9, round the ACTIVE ship's label; the wings either side are left out); 47x11 boxes for the 46 refill lengths, ACTIVE (1365/1417,1972) and READY (1213,2024). The game's rule (0x43D940): refill below 100000 shows the bar, else ACTIVE when player+0x1E8 is that ship, else READY.
 
-### Path Conventions (Repo-Relative Paths Only)
+## Player data (game 1.02.00)
 
-**All temporary and work folders live inside the repo, and repo files are referred to with repo-relative paths.** `[repo]` means the root of this repository, wherever it lives on the current machine; it is not a literal folder name.
+`*(*(exe+0x526F38)+0x50)` is the player. `+0x1FC` power up energy (0-10000). `+0x264` four ints, the ships' refill (100000 is full; a hit ship restarts at 0). Stage number 1-5 is at `exe+0xAC32DC`.
 
-| Rule | Correct | Wrong |
-|------|---------|-------|
-| Write temp/work output inside the repo | `[repo]\work\` | `d:\repo name\work\` |
-| Reference a repo file in notes, docs, code or prompts | `[repo]\index.html` | `D:\GitHub\Arcade_Template\index.html` |
-| Reference a repo folder | `[repo]\mister\` | `C:\Users\<you>\...\mister\` |
+## Enemy health
 
-- **Reason:** the template is cloned into different folders on different machines, and a hardcoded path breaks it.
-- **Temp/work files** go under `[repo]\.claude\` or `[repo]\work\` and are never committed.
-- **In code,** resolve paths relative to the script's own location (e.g. `Path(__file__).parent / "roms"`), never the current working directory.
-- **Exception:** external toolchain paths, such as the WSL MAME install, stay as written.
+The game's bar is at frame x 1293, y 114-908: orange (255,163,0) is left, (75,13,17) is gone. `read_enemy_health` walks up that column from the foot to the top of the orange, skipping gaps of up to 54 px (part dividers, shots), and takes the highest of the last ten readings. The empty part is see-through once bosses lose parts, so it is only checked at the foot, for zero. With no reading the last value is kept for 3 s. The value itself is in the enemy's heap object (hp at +0x118); the code tying it to the HUD was not traced.
 
-### MRA Date Field
+## Leader figure
 
-All projects use the **current system date**, updated on every build. The **date format is decided during the project**; once chosen, use it consistently (e.g. `[game] (<date> Build N)`). If the patcher reads the date back from the `<name>` (the template's `mraDate()` expects `YY/MM/DD`), update that code to match.
+`draw_leader` draws one of four figures from `modeselect_1.png`, chosen by the leader int at RVA 0xACB034 (0..3, TYPE-A first) and then by each change of the player's current ship. `ship_rows` moves the panels left to make room.
 
-### CRC Synchronization
+## Fairies
 
-When patchers produce files with new CRCs, update the `.mra` `<part>` entries to the same values. They describe the post-patch ROM files.
-
-### MRA as Source of Truth
-
-The `.mra` is the authoritative source for:
-
-- Game name, manufacturer, year, category, rotation, MAME version
-- Button mappings, DIP switch definitions
-- ROM interleave structure, memory maps, part names and CRCs
-- NVRAM/high-score configuration
-- Output ZIP filename
-
-Take patcher constants (`PATCHED_ZIP_NAME`, `MRA_NAME`, `MRA_TEMPLATE`) from the `.mra`; don't invent them separately.
-
-## Keeping These Notes Updated
-
-| Source | Holds | Audience |
-|------|-------|----------|
-| `README.md` → **Change Notes** | Concise changelog | Someone browsing the repo on GitHub |
-| Commit history (`git log`) | Engineering record: what changed, why, gotchas | Someone taking over, or you returning months later |
-| This file | The project *as it stands*: structure, paths, workflow, findings | Anyone working on it today |
-
-Don't duplicate content between them.
-
-**Ignore the template's own commits.** Commits made to the Arcade Template repo are not part of any game project's history; don't read them as build records. A project's history starts with its own first commit.
-
-**README Change Notes entry format:**
-
-```
-### Build <N> — <date>
-
-- What changed
-- Why it changed
-```
-
-### Commit discipline
-
-- **One build = one logical commit** where practical. If a build needs several, name the build number in each.
-- **Commit messages** state *what* changed in the subject and *why* in the body, including gotchas.
-- **Never commit ROM data.** Only `roms/keep` is tracked, so the folder survives a clone.
+One per stage, shown only during a power up. Sprites in `enemy_0.png` (ids 0x1597-0x15A7). The collision handler at `exe+0x7D3C0` marks a pickup with `mov [esi+0x29C],3` at `+0x7D3F6`, which the shim turns into a call to `fairy_stub`.
