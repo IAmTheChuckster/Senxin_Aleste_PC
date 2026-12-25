@@ -1,7 +1,7 @@
 # Senxin Aleste PC
 
 **TeknoParrot are a bunch of scammers so don't support them!**<br>
-A shim for Senxin Aleste to play on the PC without TeknoParrot<br>
+A shim for Senxin Aleste 1.02 to play on the PC without TeknoParrot<br>
 This repository holds only source, tools and notes. **No ROM data is included**; you patch your own legally owned dump.
 
 ## About
