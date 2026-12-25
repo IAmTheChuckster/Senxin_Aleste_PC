@@ -8,6 +8,11 @@ This repository holds only source, tools and notes. **No ROM data is included**;
 
 This is not a recomp, decomp or whatever the fuck comp you can think of. This is a native Windows game.
 
+## AI Slop
+
+Cry about it
+
+
 ## Change Notes
 
 - PC shim (`apm_x86.dll`) to play the Sega ALLS `senxin_aleste_apm3.exe` on Windows, see "Playing on a PC"
