@@ -31,7 +31,7 @@ GAUGES
 POWER UP
   A third bar under those shows the power up gauge.
 
-BLOW
+BLOW SYSTEM
   A fourth bar is full when blow can be used, and refills over 5 seconds after
   you use it.
 

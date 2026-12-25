@@ -1072,7 +1072,7 @@ static void read_enemy_health(void *device, void *back)
 /* at the top left of the black bar above the picture */
 static void draw_carriers(void *device, int turn, int width, int height, int picture_height)
 {
-    static const char *const label[6] = {"CHARACTER CHANGE", "BOMB", "POWER UP", "BLOW",
+    static const char *const label[6] = {"CHARACTER CHANGE", "BOMB", "POWER UP", "BLOW SYSTEM",
                                          "ENEMY HEALTH", "STAGE PROGRESS"};
     static const u32 rva[2] = {CHANGE_CARRIER_RVA, BOMB_CARRIER_RVA};
     int wide = turn & 1 ? height : width, tall = turn & 1 ? width : height;
