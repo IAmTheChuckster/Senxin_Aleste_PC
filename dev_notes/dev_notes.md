@@ -77,6 +77,9 @@ Real gamepads (XInput and WinMM), sound output, a full clear, replay saving.
 
 ## Gadgets (input display)
 
+- All gadgets share one switch, `Gadgets` under `[Video]`.
+- Upright, the draw functions are called for a narrow virtual tate screen and moved into the side bars with `g_ox`/`g_oy`; figure and logo are placed directly (`g_side`).
+
 - Drawn by `draw_gadgets` in viewer orientation in the bar under the picture, between
   `Sequence_beginPlay` and `Sequence_endPlay` (so menus after Start show them too), not on wide screens.
 - Art is read at run time from `windata/resource/graphic/boot_0.png` and `boot_1.png` with d3dx9_43;

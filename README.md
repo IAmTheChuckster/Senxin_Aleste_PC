@@ -42,21 +42,21 @@ Run `senxin_aleste_apm3.exe`. `senxin_shim.ini` is created on first run so you c
 - Answers the arcade's I/O, driven by XInput pads, generic USB pads (`[Joystick]`, off by default) and the keyboard.
 - Saves, rankings and replays stay in the game folder. Online play, ALL.Net and Aime cards report "not available".
 - **Playzone only** (`PlayzoneOnly=1`, the default): shows just the upright playfield, zoomed to fit. Wider screens, such as the Aime question, are shrunk to fit whole.
-- **Screen rotation** (`Rotation=270`, the default): for a monitor turned on its side. `90` turns it the other way, `0` is off.
+- **Tate mode** (`TateMode=1`, the default): turns the picture 270 degrees for a monitor turned on its side. `0` is off.
 - **Display**: `Windowed=1` is a window (`Border=1` adds a title bar, `WindowScale` sets the size). `Windowed=0` is fullscreen, with `Exclusive=1` (the default) or borderless with `Exclusive=0`.
 - Picks a monitor (`Monitor=`, the default is `2`) and limits the frame rate (`FrameRate=60`).
 - **Scanlines** (`Scanlines=1`, the default): dark lines over the playzone only, with `ScanlineStrength`, `ScanlineSpacing`, `ScanlineThickness` and `ScanlineDirection`. They are rounded to whole screen pixels so they stay even. Set `DISP_SCANLINE=0` in the game's `config.txt` so that the two sets do not clash.
-- **Gadgets** (`Inputs=1` under `[Gadgets]`, the default): the joystick and four buttons (1, 2, 3 and 5) from the game's tutorial light up in the black bar under the playzone, from the start of a game. It needs `PlayzoneOnly=1` and `Rotation=90` or `270`; a window is widened to make the bar. The pictures are loaded from your own game files.
-- **Gauges** (`Carriers=1` under `[Gadgets]`, the default): a bar and percentage at the top for the character change item and the bomb item, which drop when their gauge reaches 100%. Both fill over time and faster as you destroy enemies; powering up and the leader bonus change the speed.
-- **Power up** (`PowerUp=1`, the default): a third bar and percentage for the power up gauge.
-- **Enemy health** (`EnemyHealth=1`, the default): a fourth bar with the health of the big enemy being fought, read from the game's bar on the right.
-- **Fairies** (`Fairies=1`, the default): the five hidden fairies, one a stage, faint until picked up. They stay solid until the run ends.
+- **Gadgets** (`Gadgets=1`, the default, shows all the gadgets below; `0` none): the joystick and four buttons (1, 2, 3 and 5) from the game's tutorial light up in the black bar under the playzone, from the start of a game. It needs `PlayzoneOnly=1`. With `TateMode=1` the gadgets are above and below the playzone; upright, the playzone fills the screen height and they are in the side bars. A window is widened to make the bars. The pictures are loaded from your own game files.
+- **Gauges**: a bar and percentage at the top for the character change item and the bomb item, which drop when their gauge reaches 100%. Both fill over time and faster as you destroy enemies; powering up and the leader bonus change the speed.
+- **Power up**: a third bar and percentage for the power up gauge.
+- **Enemy health**: a fourth bar with the health of the big enemy being fought, read from the game's bar on the right.
+- **Fairies**: the five hidden fairies, one a stage, faint until picked up. They stay solid until the run ends.
 - **Logo:** the game's logo at the bottom right
 - **Leader:** the standing figure of the character you are flying, in the top right corner
-- **Ship panels** (`Ships=1`, the default): TYPE-A to D stacked at the top right, drawn from your own game's graphics (READY, ACTIVE or the refilling red bar), with a percentage on a refilling bar and a gold frame on the ship you're flying.
+- **Ship panels**: TYPE-A to D stacked at the top right, drawn from your own game's graphics (READY, ACTIVE or the refilling red bar), with a percentage on a refilling bar and a gold frame on the ship you're flying.
 - **Coins**: `FreePlay=0` (the default) needs a coin before Start; `FreePlay=1` is free play.
 
-For an ordinary screen that is not turned, set `PlayzoneOnly=0`, `Rotation=0` and `Monitor=1`.
+For an ordinary screen that is not turned, set `PlayzoneOnly=0`, `TateMode=0` and `Monitor=1`.
 
 ### Default controls for the PC
 

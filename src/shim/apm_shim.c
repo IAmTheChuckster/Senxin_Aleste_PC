@@ -134,7 +134,7 @@ enum { MODE_WINDOW, MODE_BORDERLESS, MODE_EXCLUSIVE };
 static int g_border, g_playzone, g_mode, g_rotation, g_window_scale, g_monitor, g_frame_rate;
 static int g_scanlines, g_scan_strength, g_scan_spacing, g_scan_thickness, g_scan_direction;
 static int g_free_play = 1, g_force_test, g_credits;
-static int g_gadgets, g_carriers, g_ships, g_power, g_show_fairies, g_enemy, g_leader, g_logo, g_playing;
+static int g_gadgets, g_playing;
 static void *g_bar, *g_bar_copy; /* the game's enemy health bar, read back */
 static int g_fairies; /* bit n: stage n+1's fairy has been picked up this run */
 static u32 g_now; /* bit n = APM input n held this frame */
@@ -255,13 +255,18 @@ static const char DEFAULT_INI[] =
 "Exclusive=1\r\n"
 "\r\n"
 "; 1 = show only the playzone (the upright middle of the picture, without the side panels), zoomed to\r\n"
-"; fill the screen at its own shape. For a monitor turned on its side, set Rotation too. The wide\r\n"
+"; fill the screen at its own shape. For a monitor turned on its side, set TateMode too. The wide\r\n"
 "; Aime and start screens are shrunk to fit whole\r\n"
 "PlayzoneOnly=1\r\n"
 "\r\n"
-"; Rotation: 0 = off, 90 = turn the picture a quarter turn counter-clockwise, 270 = the other way,\r\n"
-"; 180 = upside down. The window follows the turned picture\r\n"
-"Rotation=270\r\n"
+"; TateMode: 1 = turn the picture for a monitor turned on its side (270 degrees),\r\n"
+"; 0 = not turned\r\n"
+"TateMode=1\r\n"
+"\r\n"
+"; 1 = show the gadgets in the black bars round the playzone during a game: the joystick\r\n"
+"; and buttons, gauges, ship panels, fairies, leader figure and logo. 0 = none of them.\r\n"
+"; They need the bars of PlayzoneOnly: above and below in TateMode, else at the sides\r\n"
+"Gadgets=1\r\n"
 "\r\n"
 "; window size multiplier for windowed mode (1 = 1920x1080; decimals are fine). A window too big for\r\n"
 "; the monitor is shrunk to fit\r\n"
@@ -290,36 +295,6 @@ static const char DEFAULT_INI[] =
 "\r\n"
 "; 0 = lines run along the rows of the screen, 1 = along its columns\r\n"
 "ScanlineDirection=0\r\n"
-"\r\n"
-"[Gadgets]\r\n"
-"; 1 = show the joystick and buttons you are pressing in the black bar under the\r\n"
-"; playzone during a game. Needs a bar there (PlayzoneOnly on a turned monitor).\r\n"
-"; The pictures are loaded from the game's own files\r\n"
-"Inputs=1\r\n"
-"\r\n"
-"; 1 = show above the playzone how full the character change and bomb gauges\r\n"
-"; are. The item drops when its gauge reaches 100%\r\n"
-"Carriers=1\r\n"
-"\r\n"
-"; 1 = a third gauge under those: the power up energy\r\n"
-"PowerUp=1\r\n"
-"\r\n"
-"; 1 = a fourth: the health of the big enemy being fought, as the game's own\r\n"
-"; bar on the right shows it\r\n"
-"EnemyHealth=1\r\n"
-"\r\n"
-"; 1 = show the four ships' status (READY, ACTIVE or the refilling bar) at the\r\n"
-"; top right, with a percentage in the bar\r\n"
-"Ships=1\r\n"
-"\r\n"
-"; 1 = the five hidden fairies under the gauges, faint until picked up\r\n"
-"Fairies=1\r\n"
-"\r\n"
-"; 1 = show the standing figure of who you are flying in the top right corner\r\n"
-"Leader=1\r\n"
-"\r\n"
-"; 1 = show the game's logo at the bottom right\r\n"
-"Logo=1\r\n"
 "\r\n"
 "[Pad]\r\n"
 "; XInput (Xbox-style) pad, the first one connected.\r\n"
@@ -508,13 +483,28 @@ static void load_settings(void)
     append_a(g_ini, g_root_a);
     append_a(g_ini, "senxin_shim.ini");
     if (GetFileAttributesA(g_ini) == 0xFFFFFFFFUL) write_default_ini();
-    ini_get("Gadgets", "Logo", "", v); /* the newest setting */
-    if (!v[0]) upgrade_ini();
+    ini_get("Video", "Gadgets", "", v); /* the newest setting */
+    if (!v[0]) {
+        /* what TateMode and Gadgets replace */
+        static const char *const old[8] = {"Inputs", "Carriers", "PowerUp", "EnemyHealth",
+                                           "Ships", "Fairies", "Leader", "Logo"};
+        char rotation[32], was[32];
+        int k, listed = 0, on = 0;
+        ini_get("Video", "Rotation", "", rotation);
+        for (k = 0; k < 8; k++) {
+            ini_get("Gadgets", old[k], "", was);
+            if (was[0]) listed = 1, on |= was[0] != '0';
+        }
+        upgrade_ini();
+        if (rotation[0])
+            WritePrivateProfileStringA("Video", "TateMode", rotation[0] == '0' ? "0" : "1", g_ini);
+        if (listed)
+            WritePrivateProfileStringA("Video", "Gadgets", on ? "1" : "0", g_ini);
+    }
 
     g_mode = ini_int("Video", "Windowed", "1", 10) ? MODE_WINDOW
            : ini_int("Video", "Exclusive", "1", 10) ? MODE_EXCLUSIVE : MODE_BORDERLESS;
-    i = ini_int("Video", "Rotation", "0", 10);
-    g_rotation = i == 90 || i == 180 || i == 270 ? i : 0;
+    g_rotation = ini_int("Video", "TateMode", "0", 10) ? 270 : 0;
     g_border = ini_int("Video", "Border", "0", 10) != 0;
     g_playzone = ini_int("Video", "PlayzoneOnly", "0", 10) != 0;
     g_window_scale = ini_milli("Video", "WindowScale", "1");
@@ -539,14 +529,7 @@ static void load_settings(void)
     g_quit_vk = ini_int("Keyboard", "Quit", "1B", 16);
     g_dead = ini_int("Pad", "DeadZone", "12000", 10);
     g_joy = ini_int("Joystick", "Enabled", "1", 10);
-    g_gadgets = ini_int("Gadgets", "Inputs", "1", 10) != 0;
-    g_carriers = ini_int("Gadgets", "Carriers", "1", 10) != 0;
-    g_ships = ini_int("Gadgets", "Ships", "1", 10) != 0;
-    g_power = ini_int("Gadgets", "PowerUp", "1", 10) != 0;
-    g_enemy = ini_int("Gadgets", "EnemyHealth", "1", 10) != 0;
-g_leader = ini_int("Gadgets", "Leader", "1", 10) != 0;
-g_logo = ini_int("Gadgets", "Logo", "1", 10) != 0;
-    g_show_fairies = ini_int("Gadgets", "Fairies", "1", 10) != 0;
+    g_gadgets = ini_int("Video", "Gadgets", "1", 10) != 0;
     g_free_play = ini_int("Game", "FreePlay", "1", 10) != 0;
     g_force_test = ini_int("Debug", "ForceTest", "0", 10) != 0;
     if (ini_int("Debug", "Log", "0", 10)) g_debug = 1;
@@ -808,6 +791,12 @@ static const Sprite g_button[4][2] = {
 
 /* Draws a sprite as the player sees it: x and y are on the screen as viewed,
    which is turned by the same quarter turns as the picture. */
+/* Upright, the bars are at the sides. The gadgets are then laid out as they are
+   on a turned monitor, on a narrower screen of their own, and moved into place:
+   g_ox, g_oy move what is drawn; g_side is the right edge for the figure and the middle of
+   the left bar for the logo (0 when turned) and g_side_h the screen's height, for the figure and the logo. */
+static int g_ox, g_oy, g_side, g_side_h, g_spread; /* g_spread: large fairies, in two rows */
+
 static void sprite(void *device, const Sprite *s, int x, int y, float zoom,
                    int turn, int width, int height)
 {
@@ -816,7 +805,7 @@ static void sprite(void *device, const Sprite *s, int x, int y, float zoom,
     int i;
     for (i = 0; i < 6; i++) {
         int c = order[i];
-        int px = x + (c & 1 ? (int)(s->w * zoom) : 0), py = y + (c & 2 ? (int)(s->h * zoom) : 0);
+        int px = g_ox + x + (c & 1 ? (int)(s->w * zoom) : 0), py = g_oy + y + (c & 2 ? (int)(s->h * zoom) : 0);
         int sx = turn == 0 ? px : turn == 1 ? py : turn == 2 ? width - px : width - py;
         int sy = turn == 0 ? py : turn == 1 ? height - px : turn == 2 ? height - py : px;
         v[i].x = sx - 0.5f, v[i].y = sy - 0.5f;
@@ -837,11 +826,10 @@ static void draw_gadgets(void *device, int turn, int width, int height, int pict
     int top = (tall + picture_height) / 2, bar = tall - top;
     int zoom = bar / 58, left, up, dx, dy, i, x, y;
     const Sprite *stick;
-    if (zoom > wide / 186) zoom = wide / 186;
+    if (zoom > wide / 172) zoom = wide / 172;
     if (zoom < 1 || !load_art(device)) return;
     left = (wide - 171 * zoom) / 2;
-    up = top + (bar - 56 * zoom) / 2;
-    if (g_logo) up = top + bar - 57 * zoom; /* low, to leave the logo its room */
+    up = top + bar - 57 * zoom; /* low, to leave the logo its room */
 
     M3(device, 67 /* SetTextureStageState */, 0, 5 /* ALPHAARG1 = texture */, 2);
     M2(device, 57 /* SetRenderState */, 27 /* alpha blending */, 1);
@@ -946,7 +934,7 @@ static void turned_quad(void *device, int x0, int y0, int x1, int y1, u32 left, 
     int i;
     for (i = 0; i < 6; i++) {
         int c = order[i];
-        int px = c & 1 ? x1 : x0, py = c & 2 ? y1 : y0;
+        int px = g_ox + (c & 1 ? x1 : x0), py = g_oy + (c & 2 ? y1 : y0);
         int sx = turn == 0 ? px : turn == 1 ? py : turn == 2 ? width - px : width - py;
         int sy = turn == 0 ? py : turn == 1 ? height - px : turn == 2 ? height - py : px;
         v[i].x = sx - 0.5f, v[i].y = sy - 0.5f;
@@ -1089,13 +1077,10 @@ static void draw_carriers(void *device, int turn, int width, int height, int pic
         int value, full, y, by, t, fill, half = bar_w / 2;
         char number[16];
         if (i < 2) {
-            if (!g_carriers) continue;
             value = *(const volatile int *)(game + rva[i]), full = CARRIER_FULL;
         } else if (i == 2) {
-            if (!g_power) continue;
             value = me ? *(const volatile int *)(me + ENERGY) : 0, full = 10000;
         } else {
-            if (!g_enemy) continue;
             value = g_hp < 0 ? 0 : g_hp, full = 1000;
         }
         y = margin / 2 + row++ * size * 5 / 4;
@@ -1139,6 +1124,7 @@ static void draw_fairies(void *device, int turn, int width, int height, int pict
     int under = size / 4 + 4 * size * 5 / 4; /* below the four gauges */
     int zoom = (top - under - 2) / 30, i;
     if (zoom > wide / 270) zoom = wide / 270;
+    if (g_spread) zoom = 5 * wide / 1080;
     if (zoom < 1 || !load_art(device)) return;
     M3(device, 67 /* SetTextureStageState */, 0, 4 /* ALPHAOP = */, 4 /* modulate */);
     M3(device, 67, 0, 5 /* ALPHAARG1 = texture */, 2);
@@ -1148,7 +1134,13 @@ static void draw_fairies(void *device, int turn, int width, int height, int pict
     M3(device, 69, 0, 6 /* shrink */, 1);
     for (i = 0; i < 5; i++) {
         g_tint = g_fairies >> i & 1 ? 0xFFFFFFFFUL : 0x50FFFFFFUL;
-        sprite(device, &g_fairy[i], size / 2 + i * 28 * zoom, under, zoom, turn, width, height);
+        if (g_spread) { /* three, then two between them, across a bar half the unit wide */
+            int gap = (wide / 2 - 3 * 26 * zoom) / 4, step = 26 * zoom + gap;
+            sprite(device, &g_fairy[i], gap + i % 3 * step + i / 3 * (step / 2),
+                   under + i / 3 * 31 * zoom, zoom, turn, width, height);
+        } else {
+            sprite(device, &g_fairy[i], size / 2 + i * 28 * zoom, under, zoom, turn, width, height);
+        }
     }
     g_tint = 0xFFFFFFFFUL;
     M2(device, 57, 27, 0);
@@ -1201,15 +1193,18 @@ static void draw_logo(void *device, int turn, int width, int height, int picture
     int stick = bar / 58, room;
     float zoom = wide / 540.0f;
     if (stick > wide / 186) stick = wide / 186;
-    room = g_gadgets ? bar - 16 * stick - 4 : bar - 4; /* down to the buttons' tops */
+    room = bar - 16 * stick - 4; /* down to the buttons' tops */
     if (zoom > room / (float)logo.h) zoom = room / (float)logo.h;
+    if (g_side) zoom = wide / 432.0f;
     if (zoom < 0.25f || !load_art(device) || !g_art[3]) return;
     M3(device, 67 /* SetTextureStageState */, 0, 5 /* ALPHAARG1 = texture */, 2);
     M2(device, 57 /* SetRenderState */, 27 /* alpha blending */, 1);
     M3(device, 69 /* SetSamplerState */, 0, 5 /* magnify */, 1 /* point */);
     M3(device, 69, 0, 6 /* shrink */, 1);
-    sprite(device, &logo, wide - (int)(logo.w * zoom) - 2,
-           top + 2, zoom, turn, width, height);
+    sprite(device, &logo,
+           g_side ? g_side - (int)(logo.w * zoom) / 2 : wide - (int)(logo.w * zoom) - 2,
+           g_side ? wide / 45 : top + 2,
+           zoom, turn, width, height);
     M2(device, 57, 27, 0);
     M3(device, 67, 0, 5, 0);
 }
@@ -1224,7 +1219,7 @@ static int ship_rows(int turn, int width, int height, int picture_height,
     if (z > bar / 48) z = bar / 48;
     if (z < 1) return 0;
     *zoom = z;
-    *left = wide - (g_leader ? FIGURE_W * wide / 1080 + 4 : wide / 68) - 78 * z;
+    *left = wide - (FIGURE_W * wide / 1080 + 4) - 78 * z;
     *top = (bar - 45 * z) / 2;
     return 1;
 }
@@ -1302,9 +1297,19 @@ static void draw_leader(void *device, int turn, int width, int height, int pictu
     last_picked = picked, last_flying = flying;
     if (bar < 48 || leader < 0 || leader > 3 || !load_art(device) || !g_art[3]) return;
     shown = figure[leader];
-    if (shown.h > (int)(bar / zoom)) shown.h = (u16)(bar / zoom);
-    x = wide - (int)(shown.w * zoom);
-    y = bar - (int)(shown.h * zoom); /* standing on the picture's edge */
+    if (g_side) {
+        int above = (bar + 45 * (bar / 48 < 5 ? bar / 48 : 5)) / 2 + 8; /* the panels' foot */
+        int room = g_side_h - above;
+        zoom = wide / 360.0f;
+        if (zoom > room / (float)shown.h) zoom = room / (float)shown.h;
+        if (zoom < 0.25f) return;
+        x = g_side - (int)(shown.w * zoom); /* against the right edge */
+        y = g_side_h - (int)(shown.h * zoom);
+    } else {
+        if (shown.h > (int)(bar / zoom)) shown.h = (u16)(bar / zoom);
+        x = wide - (int)(shown.w * zoom);
+        y = bar - (int)(shown.h * zoom); /* standing on the picture's edge */
+    }
     M3(device, 67 /* SetTextureStageState */, 0, 5 /* ALPHAARG1 = texture */, 2);
     M2(device, 57 /* SetRenderState */, 27 /* alpha blending */, 1);
     M3(device, 69 /* SetSamplerState */, 0, 5 /* magnify */, 1 /* point */);
@@ -1312,6 +1317,14 @@ static void draw_leader(void *device, int turn, int width, int height, int pictu
     sprite(device, &shown, x, y, zoom, turn, width, height);
     M2(device, 57, 27, 0);
     M3(device, 67, 0, 5, 0);
+}
+
+/* centres the ship panels at the top of the right bar */
+static void ships_side(int unit, int vh, int vph, int side_x, int side)
+{
+    int zoom, left, top;
+    if (ship_rows(0, unit, vh, vph, &zoom, &left, &top))
+        g_ox = side_x + (side - 78 * zoom) / 2 - left;
 }
 
 /* the percentage on a refilling bar */
@@ -1352,7 +1365,7 @@ static int finish_frame(void *device)
     if (!back) return 0;
     if (redraw) M5(device, 34 /* StretchRect */, back, 0, g_copy_surface, 0, 0);
     if (!g_playing) g_hp = -1;
-    else if (redraw && g_enemy) read_enemy_health(device, back);
+    else if (redraw && g_gadgets) read_enemy_health(device, back);
     if (redraw && g_playzone) look_for_wide_screen(device, back);
     if (chain) M3(g_chain, 5 /* GetBackBuffer */, 0, 0, &target);
     M0(g_state, 4 /* Capture */);
@@ -1370,6 +1383,9 @@ static int finish_frame(void *device)
         float width = chain ? (float)g_out_w : (float)(int)g_width;
         float height = chain ? (float)g_out_h : (float)(int)g_height;
         float scale = 1;
+        /* upright playzone: each side bar's width and the right one's left edge,
+           and the size of the screen the gadgets are laid out on */
+        int side = 0, side_x = 0, unit = 0, tall_v = 0, vph = 0;
         u32 i;
         for (i = 0; i < sizeof states / sizeof *states; i++)
             M2(device, 57 /* SetRenderState */, states[i][0], states[i][1]);
@@ -1405,17 +1421,40 @@ static int finish_frame(void *device)
                 uv[i + 1] = (1 - vh) / 2 + corners[turn][i + 1] * vh;
             }
             quad(picture, l, t, l + pw * scale, t + ph * scale, 0xFFFFFFFFUL, uv);
+            if (g_playzone && !turn && !g_wide && l >= 48) {
+                side = (int)l, side_x = (int)width - side;
+                unit = 2 * side < (int)height ? 2 * side : (int)height;
+                vph = unit * PLAYZONE_H / PLAYZONE_W;
+                tall_v = unit * 16 / 9;
+            }
             M4(device, 83 /* DrawPrimitiveUP */, 4, 2, picture, sizeof(Vertex));
-            if (g_leader && g_playing && !g_wide)
-                draw_leader(device, turn, (int)width, (int)height, (int)(shown_height() * scale));
-            if (g_ships && g_playing && !g_wide)
-                draw_ships(device, turn, (int)width, (int)height, (int)(shown_height() * scale));
-            if (g_show_fairies && g_playing && !g_wide)
-                draw_fairies(device, turn, (int)width, (int)height, (int)(shown_height() * scale));
-            if (g_gadgets && g_playing && !g_wide)
-                draw_gadgets(device, turn, (int)width, (int)height, (int)(shown_height() * scale));
-            if (g_logo && g_playing && !g_wide)
-                draw_logo(device, turn, (int)width, (int)height, (int)(shown_height() * scale));
+            if (g_gadgets && g_playing && !g_wide) {
+                int tall = (int)(shown_height() * scale);
+                if (side) {
+                    g_side_h = (int)height;
+                    g_side = (int)width; /* the figure stands against this */
+                    draw_leader(device, 0, unit, tall_v, vph);
+                    g_side = side / 2; /* the logo heads the left bar */
+                    draw_logo(device, 0, unit, tall_v, vph);
+                    g_side = 0;
+                    ships_side(unit, tall_v, vph, side_x, side);
+                    draw_ships(device, 0, unit, tall_v, vph);
+                    g_ox = 0;
+                    g_oy = 390 * unit / 1080; /* under the logo and the gauges */
+                    g_spread = 1;
+                    draw_fairies(device, 0, unit, tall_v, vph);
+                    g_spread = 0;
+                    g_oy = (int)height - tall_v - 40 * unit / 1080; /* the joystick near the foot of the left bar */
+                    draw_gadgets(device, 0, side, tall_v, vph);
+                    g_oy = 0;
+                } else {
+                    draw_leader(device, turn, (int)width, (int)height, tall);
+                    draw_ships(device, turn, (int)width, (int)height, tall);
+                    draw_fairies(device, turn, (int)width, (int)height, tall);
+                    draw_gadgets(device, turn, (int)width, (int)height, tall);
+                    draw_logo(device, turn, (int)width, (int)height, tall);
+                }
+            }
         }
         if (g_scanlines) {
             lines = scanline_quads(width, height, scale);
@@ -1438,12 +1477,20 @@ static int finish_frame(void *device)
                 M2(device, 57, 174, 0);
             }
         }
-        if ((g_carriers || g_power || g_enemy) && g_playing && !g_wide && redraw) /* after the scanlines: text stays clear */
-            draw_carriers(device, g_rotation / 90 & 3, (int)width, (int)height,
-                          (int)(shown_height() * scale));
-        if (g_ships && g_playing && !g_wide && redraw)
-            draw_recharge(device, g_rotation / 90 & 3, (int)width, (int)height,
-                          (int)(shown_height() * scale));
+        if (g_gadgets && g_playing && !g_wide && redraw) { /* after the scanlines: text stays clear */
+            int tall = (int)(shown_height() * scale);
+            if (side) {
+                g_oy = 334 * unit / 1080; /* under the logo */
+                draw_carriers(device, 0, unit, tall_v, vph);
+                g_oy = 0;
+                ships_side(unit, tall_v, vph, side_x, side);
+                draw_recharge(device, 0, unit, tall_v, vph);
+                g_ox = 0;
+            } else {
+                draw_carriers(device, g_rotation / 90 & 3, (int)width, (int)height, tall);
+                draw_recharge(device, g_rotation / 90 & 3, (int)width, (int)height, tall);
+            }
+        }
         M0(device, 42 /* EndScene */);
     }
     M2(device, 37, 0, old_target);
@@ -1551,7 +1598,10 @@ static void place_window(void)
         h = (int)(turned ? shown_width() : shown_height()) * g_window_scale / 1000;
         /* a window has no black bars of its own: make room for the gadgets, as
            much on each side as a turned 16:9 monitor leaves */
-        if ((g_gadgets || g_carriers || g_power || g_show_fairies || g_ships || g_enemy || g_leader || g_logo) && g_playzone && turned) w = w * 138 / 100;
+        if (g_gadgets && g_playzone) {
+            if (turned) w = w * 138 / 100;
+            else w = h * 16 / 9;
+        }
         if (g_border) /* title bar with minimise and close; the game's own has none */
             SetWindowLongA(g_window, -16, 0x14CA0000L);
         AdjustWindowRectEx(&frame, GetWindowLongA(g_window, -16), 0, GetWindowLongA(g_window, -20));

@@ -16,35 +16,40 @@ SETTINGS
   or the game's own lines clash with them.
 
 GADGETS
+  Gadgets=1 under [Video] in senxin_shim.ini shows everything below; Gadgets=0
+  hides it all. They need PlayzoneOnly=1. In TateMode they sit above and below
+  the playzone, as described here; upright, the logo, gauges, fairies and joystick
+  go in the left bar and the ship panels and leader in the right.
+
   With the playzone on a turned monitor, the joystick and buttons you press show
-  in the black bar under it during a game. Set Inputs=0 under [Gadgets] to hide them.
+  in the black bar under it during a game.
 
 GAUGES
   The bars above the playzone show how full the character change and bomb
-  gauges are. Set Carriers=0 under [Gadgets] to hide them.
+  gauges are.
 
 POWER UP
-  A third bar under those shows the power up gauge. Set PowerUp=0 to hide it.
+  A third bar under those shows the power up gauge.
 
 ENEMY HEALTH
   A fourth bar shows the health of the big enemy being fought, the same as the
-  game's bar on the right. Set EnemyHealth=0 to hide it.
+  game's bar on the right.
 
 FAIRIES
   Five faint fairies under the bars, one a stage; each turns solid when you pick
-  it up. Set Fairies=0 under [Gadgets] to hide them.
+  it up.
 
 LEADER
   The character you are flying stands in the top right corner (your leader at
-  the start), with the ship panels to the left. Set Leader=0 under [Gadgets] to hide the figure.
+  the start), with the ship panels to the left.
 
 LOGO
-  The game's logo sits at the bottom right. Set Logo=0 under [Gadgets] to hide it.
+  The game's logo sits at the bottom right.
 
 SHIP PANELS
   The top right shows the four ships' status, drawn from your own game's
   graphics, with a percentage on a refilling bar and a gold frame on the ship
-  you're flying. Set Ships=0 under [Gadgets] to hide them.
+  you're flying.
 
 CONTROLS (change them in senxin_shim.ini)
             Keyboard   Xbox pad
