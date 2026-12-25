@@ -106,6 +106,10 @@ Drawn from sprites, not copied from the screen (the game's panel shakes and flas
 
 The game's bar is at frame x 1293, y 114-908: orange (255,163,0) is left, (75,13,17) is gone. `read_enemy_health` walks up that column from the foot to the top of the orange, skipping gaps of up to 54 px (part dividers, shots), and takes the highest of the last ten readings. The empty part is see-through once bosses lose parts, so it is only checked at the foot, for zero. With no reading the last value is kept for 3 s. The value itself is in the enemy's heap object (hp at +0x118); the code tying it to the HUD was not traced.
 
+## Stage progress
+
+The stage's clock is the int at RVA 0xAC32D4; the spawn index is at 0xACB12C. Each stage has a table of 36-byte records {type, param, time, x, y, ...}, ending where the second int is -1: tables at VA 0x5D6CE0 (stage 0), 0x5EAD60, 0x5FF0B0, 0x6151A0, 0x62B2C0 and 0x6429D0 (stages 1-5). Type 134 is the boss WARNING task (0x4ADCF0), at 5753, 7180, 11977, 15300 and 21300; the boss itself is the last record. The bar is clock / warning time. Read from the code and checked early in stage 1 only.
+
 ## Leader figure
 
 `draw_leader` draws one of four figures from `modeselect_1.png`, chosen by the leader int at RVA 0xACB034 (0..3, TYPE-A first) and then by each change of the player's current ship. `ship_rows` moves the panels left to make room.

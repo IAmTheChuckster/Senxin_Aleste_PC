@@ -50,6 +50,7 @@ Run `senxin_aleste_apm3.exe`. `senxin_shim.ini` is created on first run so you c
 - **Gauges**: a bar and percentage at the top for the character change item and the bomb item, which drop when their gauge reaches 100%. Both fill over time and faster as you destroy enemies; powering up and the leader bonus change the speed.
 - **Power up**: a third bar and percentage for the power up gauge.
 - **Enemy health**: a fourth bar with the health of the big enemy being fought, read from the game's bar on the right.
+- **Stage progress**: a fifth bar, from 0% at the start of a stage to 100% when the boss WARNING comes up.
 - **Fairies**: the five hidden fairies, one a stage, faint until picked up. They stay solid until the run ends.
 - **Logo:** the game's logo at the bottom right
 - **Leader:** the standing figure of the character you are flying, in the top right corner
