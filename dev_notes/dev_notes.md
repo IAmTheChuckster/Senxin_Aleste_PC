@@ -133,6 +133,8 @@ Player data `+0x900` is set to 300 when blow is used (`exe+0x54282`) and counts 
 
 `draw_leader` draws one of four figures from `modeselect_1.png`, chosen by the leader int at RVA 0xACB034 (0..3, TYPE-A first) and then by each change of the player's current ship. `ship_rows` moves the panels left to make room.
 
+The name over it is the leader select's art: Yuri, Tanya and Huang from `modeselect_0.png`, Ratna from `modeselect_1.png`. Turned, it starts just past the clock's A box; upright, it starts near the left of the right side bar (`g_panel_x`), and `g_clock_at` centres the clock in that bar.
+
 ## Fairies
 
 One per stage, shown only during a power up. Sprites in `enemy_0.png` (ids 0x1597-0x15A7). The collision handler at `exe+0x7D3C0` marks a pickup with `mov [esi+0x29C],3` at `+0x7D3F6`, which the shim turns into a call to `fairy_stub`.

@@ -49,7 +49,9 @@ FAIRIES
 
 LEADER
   The character you are flying stands in the top right corner (your leader at
-  the start), with the change item clock to the left.
+  the start), with their name and the change item clock. In TateMode the name
+  is at the top, between the clock and the figure; upright, it is above the
+  figure, under the clock.
 
 LOGO
   The game's logo sits at the bottom right.

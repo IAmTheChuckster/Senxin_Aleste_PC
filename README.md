@@ -58,7 +58,7 @@ Run `senxin_aleste_apm3.exe`. `senxin_shim.ini` is created on first run so you c
 - **Stage progress**: a sixth bar, from 0% at the start of a stage to 100% when the boss WARNING comes up.
 - **Fairies**: the five hidden fairies, one a stage, faint until picked up. They stay solid until the run ends.
 - **Logo:** the game's logo at the bottom right
-- **Leader:** the standing figure of the character you are flying, in the top right corner
+- **Leader:** the standing figure of the character you are flying, in the top right corner, with their name as the leader select writes it (at the top beside the clock in Tate mode, above the figure upright)
 - **Change item clock**: A, B, C and D round a clock at the top right. The letters stay dimmed; when a change item is out, its current letter is lit and the clock counts down, in seconds and milliseconds, the 3 seconds to the next one.
 - **Ship percentages**: while a ship refills, the game itself draws its percentage on the ship's TYPE panel, in an off-white copy of the score's digits, so it moves and disappears with the panel.
 - **Ruler lines**: each bar is marked at every quarter, with small marks every 2.5%.
