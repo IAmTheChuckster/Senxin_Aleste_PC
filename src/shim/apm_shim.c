@@ -138,8 +138,6 @@ static int g_smoothing;
 static int g_gadgets, g_playing;
 static int g_staged; /* the stage clock has restarted since this run began */
 static void *g_bar, *g_bar_copy; /* the game's enemy health bar, read back */
-static void *g_labels, *g_labels_copy; /* and the labels of its ship panels */
-static int g_shake_x, g_shake_y, g_panel; /* how far they are from rest; found at all */
 static int g_fairies; /* bit n: stage n+1's fairy has been picked up this run */
 static u32 g_now; /* bit n = APM input n held this frame */
 static void *(__stdcall *real_create9)(unsigned long);
@@ -188,6 +186,8 @@ static void hook_fairy_pickup(void)
     VirtualProtect(code, 10, old, &old);
 }
 
+static void hook_panel_bar(void);
+
 int STD DllMain(HANDLE self, u32 reason, void *reserved)
 {
     char env[8];
@@ -206,6 +206,7 @@ int STD DllMain(HANDLE self, u32 reason, void *reserved)
     hook_exe_import("SHGetSpecialFolderPathW", (void *)hooked_SHGetSpecialFolderPathW);
     hide_aime_notice();
     hook_fairy_pickup();
+    hook_panel_bar();
     load_settings();
     SetProcessDPIAware(); /* real pixel sizes on scaled desktops */
     real_create9 = (void *(STD *)(u32))hook_exe_import("Direct3DCreate9", (void *)hooked_Direct3DCreate9);
@@ -711,8 +712,6 @@ static void release_output(void)
     RELEASE(g_probe_copy);
     RELEASE(g_bar);
     RELEASE(g_bar_copy);
-    RELEASE(g_labels);
-    RELEASE(g_labels_copy);
     RELEASE(g_copy_surface);
     RELEASE(g_copy);
     RELEASE(g_chain);
@@ -754,7 +753,7 @@ static void create_output(void *device)
 
 /* ---- gadgets: the tutorial's joystick and buttons, under the playzone ----- */
 
-static void *g_art[5], *g_art_device;
+static void *g_art[6], *g_art_device;
 static u32 g_tint = 0xFFFFFFFFUL; /* sprites are multiplied by this */
 
 /* the sprite sheets are the player's own game files, read when first needed */
@@ -770,11 +769,11 @@ static int load_art(void *device)
         if (d3dx) create = (Create)(int)GetProcAddress(d3dx, "D3DXCreateTextureFromFileExA");
         looked = 1;
     }
-    if (g_art_device != device) g_art[0] = g_art[1] = g_art[2] = g_art[3] = g_art[4] = 0, g_art_device = device;
-    for (i = 0; i < 5 && create; i++) {
-        static const char *const sheet[5] = {"boot_0.png", "boot_1.png", "enemy_0.png", "modeselect_1.png",
-                                            "fighter_0.png"};
-        static int failed[5];
+    if (g_art_device != device) g_art[0] = g_art[1] = g_art[2] = g_art[3] = g_art[4] = g_art[5] = 0, g_art_device = device;
+    for (i = 0; i < 6 && create; i++) {
+        static const char *const sheet[6] = {"boot_0.png", "boot_1.png", "enemy_0.png", "modeselect_1.png",
+                                            "fighter_0.png", "modeselect_0.png"};
+        static int failed[6];
         char path[700];
         path[0] = 0;
         append_a(path, g_root_a);
@@ -1084,93 +1083,6 @@ static void read_enemy_health(void *device, void *back)
     g_hp_seen = GetTickCount();
 }
 
-/* The numbers on the game's own ship panels have to move when it shakes them.
-   How far is not fixed, so the panels are looked for in the frame: the "TYPE-"
-   that starts each of the four labels, light letters on a dark pill. */
-#define LABEL_X    696    /* where TYPE-A's pattern sits at rest, in the frame */
-#define LABEL_Y    909
-#define SEEK_X     60     /* how far to look either side */
-#define SEEK_Y     48
-#define LABELS_X   (LABEL_X - SEEK_X)
-#define LABELS_Y   (LABEL_Y - SEEK_Y)
-#define LABELS_W   (450 + 63 + 2 * SEEK_X)
-#define LABELS_H   (21 + 2 * SEEK_Y)
-
-/* how much brighter the letters are than the pill when the panels are moved by
-   (dx, dy): in art pixels of 3 by 3, # a letter and . the pill */
-static int label_contrast(const u8 *bits, int pitch, int dx, int dy)
-{
-    static const char *const art[7] = {
-        ".....................",
-        ".###.#.#.###.###.....",
-        "..#..#.#.#.#.#.......",
-        "..#..###.###.###.###.",
-        "..#...#..#...#.......",
-        "..#...#..#...###.....",
-        ".....................",
-    };
-    int light = 0, dark = 0, lights = 0, darks = 0, n, r, c;
-    for (n = 0; n < 4; n++)
-        for (r = 0; r < 7; r++) {
-            const u32 *line = (const u32 *)(bits + (SEEK_Y + dy + 3 * r + 1) * pitch) +
-                              SEEK_X + dx + 150 * n + 1;
-            for (c = 0; c < 21; c++) {
-                u32 p = line[3 * c];
-                int v = p & 255, g = p >> 8 & 255, red = p >> 16 & 255;
-                if (g > v) v = g;
-                if (red > v) v = red;
-                if (art[r][c] == '#') light += v, lights++;
-                else dark += v, darks++;
-            }
-        }
-    return light / lights - dark / darks;
-}
-
-static void find_panels(void *device, void *back)
-{
-    static u32 seen;
-    struct { int pitch; u8 *bits; } locked;
-    Rect from = {LABELS_X, LABELS_Y, LABELS_X + LABELS_W, LABELS_Y + LABELS_H};
-    int dx, dy, x = 0, y = 0, best;
-    g_panel = 0;
-    if (g_width != 1920 || g_height != 1080) return;
-    if (!g_labels)
-        ((long (STD *)(void *, u32, u32, u32, u32, u32, u32, void **, HANDLE *))
-            (*(void ***)device)[28 /* CreateRenderTarget */])
-            (device, LABELS_W, LABELS_H, 22, 0, 0, 0, &g_labels, 0);
-    if (!g_labels_copy)
-        ((long (STD *)(void *, u32, u32, u32, u32, void **, HANDLE *))
-            (*(void ***)device)[36 /* CreateOffscreenPlainSurface */])
-            (device, LABELS_W, LABELS_H, 22, 2 /* system memory */, &g_labels_copy, 0);
-    if (!g_labels || !g_labels_copy) return;
-    M5(device, 34 /* StretchRect */, back, &from, g_labels, 0, 1 /* point */);
-    if (M2(device, 32 /* GetRenderTargetData */, g_labels, g_labels_copy) < 0) return;
-    if (M3(g_labels_copy, 13 /* LockRect */, &locked, 0, 0x10) < 0) return;
-    /* where they were last frame first; search only if they have left it */
-    best = label_contrast(locked.bits, locked.pitch, g_shake_x, g_shake_y);
-    x = g_shake_x, y = g_shake_y;
-    if (best < 90) {
-        int cx, cy;
-        for (dy = -SEEK_Y; dy <= SEEK_Y; dy += 3) /* roughly, */
-            for (dx = -SEEK_X; dx <= SEEK_X; dx += 3) {
-                int v = label_contrast(locked.bits, locked.pitch, dx, dy);
-                if (v > best) best = v, x = dx, y = dy;
-            }
-        cx = x, cy = y; /* then to the pixel */
-        for (dy = cy - 2; dy <= cy + 2; dy++)
-            for (dx = cx - 2; dx <= cx + 2; dx++) {
-                int v;
-                if (dx < -SEEK_X || dx > SEEK_X || dy < -SEEK_Y || dy > SEEK_Y) continue;
-                v = label_contrast(locked.bits, locked.pitch, dx, dy);
-                if (v > best) best = v, x = dx, y = dy;
-            }
-    }
-    M0(g_labels_copy, 14 /* UnlockRect */);
-    /* a flash washes the letters out: hold the last place for a moment */
-    if (best > 40) g_shake_x = x, g_shake_y = y, seen = GetTickCount(), g_panel = 1;
-    else g_panel = seen && GetTickCount() - seen < 250;
-}
-
 /* at the top left of the black bar above the picture */
 static void draw_carriers(void *device, int turn, int width, int height, int picture_height)
 {
@@ -1457,6 +1369,10 @@ static void marks(void *device, int cx, int cy, int radius, int t, u32 lit, u32 
 /* The four letters round a clock, where the gauges leave room above the
    picture, all dimmed. With a change item out, its letter is lit and the clock
    counts down to the next one. */
+static int g_clock_a; /* the right edge of the change item's A box */
+static int g_panel_x; /* upright: where the right side bar starts */
+static int g_clock_at; /* upright: where the clock's middle goes on the screen */
+
 static void draw_items(void *device, int turn, int width, int height, int picture_height)
 {
     static const Sprite icon[4] = { /* A at the top, then clockwise */
@@ -1472,9 +1388,12 @@ static void draw_items(void *device, int turn, int width, int height, int pictur
     k = bar / 88 < 1 ? 1 : bar / 88;
     size = 32 * k;
     cx = left + 39 * zoom, cy = bar / 2;
+    if (g_clock_at) cx = g_clock_at - g_ox; /* the middle of the right side bar */
+    else cx -= 44 * wide / 1080; /* turned: to make room for the leader's name */
     outer = (bar - 8) / 2 - size / 4; /* the boxes lie over its edge */
     rim = outer / 40 < 1 ? 1 : outer / 40;
     if (outer < 16) return;
+    g_clock_a = cx + size / 2; /* the A box, at the top */
     if (!change_item(&letter, &wait)) letter = -1, wait = 0;
     t = wait * 1000 / ITEM_WAIT;
 
@@ -1513,6 +1432,11 @@ static void draw_leader(void *device, int turn, int width, int height, int pictu
         {3, 1099, 15, 144, 268}, {3, 1480, 22, 139, 245},
         {3, 1910, 5, 109, 242}, {3, 459, 28, 156, 259},
     };
+    /* the name as the leader select writes it, in the same order */
+    static const Sprite name[4] = {
+        {5, 1917, 1006, 114, 38}, {3, 233, 38, 126, 48},
+        {5, 1917, 1049, 122, 53}, {5, 1894, 1209, 121, 45},
+    };
     int wide = turn & 1 ? height : width, tall = turn & 1 ? width : height;
     int bar = (tall - picture_height) / 2, x, y;
     int picked = *(const volatile int *)((const u8 *)GetModuleHandleW(0) + LEADER_RVA);
@@ -1546,6 +1470,14 @@ static void draw_leader(void *device, int turn, int width, int height, int pictu
     M3(device, 69 /* SetSamplerState */, 0, 5 /* magnify */, 1 /* point */);
     M3(device, 69, 0, 6 /* shrink */, 1);
     sprite(device, &shown, x, y, zoom, turn, width, height);
+    if (g_art[name[leader].sheet]) { /* over the figure's edge */
+        float size = (g_side ? 3.33f * wide / 1920 : 1.7f * wide / 1080);
+        if (g_side) /* under the change item's clock, above the figure */
+            sprite(device, &name[leader], g_panel_x + 14 * wide / 1080, bar, size, turn, width, height);
+        else
+            sprite(device, &name[leader], g_clock_a + 34 * wide / 1080, /* just past the A box */
+                   2 * wide / 1080, size, turn, width, height); /* at the top of the bar */
+    }
     M2(device, 57, 27, 0);
     M3(device, 67, 0, 5, 0);
 }
@@ -1558,31 +1490,159 @@ static void ships_side(int unit, int vh, int vph, int side_x, int side)
         g_ox = side_x + (side - 78 * zoom) / 2 - left;
 }
 
-/* the percentage on a refilling bar */
+/* While a ship refills, the game draws its percentage itself, on the ship's own
+   panel: the call that draws the panel's bar (game 1.02.00) goes through a stub
+   that draws it as before and then adds the number with the game's digits. So
+   the number moves, fades and disappears with the panel. */
+#define PANEL_DX      -75   /* from the bar sprite's anchor to the panel's middle */
+#define PANEL_DY      137
+#define PANEL_BAR_RVA   0x3EF8B
+#define GAME_SPRITE_RVA 0x1E950
+#define SPRITE_TABLE_RVA 0x2C6990 /* 2Ch each: texture, u, v, width, height, ... */
+#define TEXTURES_RVA     0x526710 /* 128 of them */
+#define LOAD_TEXTURE_RVA 0x1FF80  /* slot in ecx, path in edx, one value pushed */
+#define FONT_PATH_RVA    0x266818 /* the score's font, resource/graphic/font8x8.png */
+#define DIGITS_SLOT      100      /* ours: the game uses 3 to 12 */
 
-/* The same percentages over the game's own four panels at the foot of the
-   playzone, which is centred on the screen however the frame is shown. The
-   panels' middles are 150 apart, 408 below the middle of the playzone. */
-static void draw_panel_recharge(void *device, int turn, int width, int height, float scale)
+/* the game's sprite call: x in xmm3, the layer in ecx, eight values pushed:
+   id, y, priority, x scale, y scale, angle, alpha, flip */
+static void game_sprite(void *layer, u32 x, const u32 *args)
+{
+    void *draw = (u8 *)GetModuleHandleW(0) + GAME_SPRITE_RVA;
+    __asm__ volatile(
+        "movd %%eax, %%xmm3\n\t"
+        "pushl 28(%%esi)\n\t" "pushl 24(%%esi)\n\t" "pushl 20(%%esi)\n\t" "pushl 16(%%esi)\n\t"
+        "pushl 12(%%esi)\n\t" "pushl 8(%%esi)\n\t" "pushl 4(%%esi)\n\t" "pushl (%%esi)\n\t"
+        "calll *%%edi\n\t"
+        "addl $32, %%esp"
+        : "+a"(x), "+c"(layer)
+        : "S"(args), "D"(draw)
+        : "edx", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "memory", "cc");
+}
+
+static u32 float_bits(float f) { union { float f; u32 u; } v; v.f = f; return v.u; }
+static float bits_float(u32 u) { union { float f; u32 u; } v; v.u = u; return v.f; }
+
+/* A second copy of the score's font, loaded by the game itself, with its
+   coloured faces turned off-white and its dark edges kept. */
+static int load_digits(void)
+{
+    static const void *done;
+    static int failed;
+    u8 *exe = (u8 *)GetModuleHandleW(0);
+    void **slot = (void **)(exe + TEXTURES_RVA) + DIGITS_SLOT;
+    struct { int pitch; u8 *bits; } locked;
+    u8 *object, *wrapper;
+    void *texture;
+    int x, y;
+    if (failed) return 0;
+    if (!*slot) {
+        void *load = exe + LOAD_TEXTURE_RVA;
+        u32 one = DIGITS_SLOT;
+        u8 *path = exe + FONT_PATH_RVA;
+        __asm__ volatile("pushl $1\n\t" "calll *%%eax\n\t" "addl $4, %%esp"
+                         : "+a"(load), "+c"(one), "+d"(path)
+                         :: "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+                            "memory", "cc");
+        done = 0;
+    }
+    object = *slot;
+    if (!object) return !(failed = 1);
+    if (object == done) return 1;
+    wrapper = *(u8 **)(object + 0x8C);
+    texture = wrapper ? *(void **)(wrapper + 0xC) : 0;
+    if (!texture || M4(texture, 19 /* LockRect */, 0, &locked, 0, 0) < 0) {
+        log_line("panel digits: the font could not be recoloured");
+        return !(failed = 1);
+    }
+    for (y = 0; y < 128; y++) {
+        u32 *line = (u32 *)(locked.bits + y * locked.pitch);
+        for (x = 0; x < 128; x++) {
+            u32 p = line[x];
+            if (p >> 24 && ((p & 255) > 120 || (p >> 8 & 255) > 120 || (p >> 16 & 255) > 120))
+                line[x] = (p & 0xFF000000UL) | 0x00F0ECDCUL;
+        }
+    }
+    M1(texture, 20 /* UnlockRect */, 0);
+    done = object;
+    return 1;
+}
+
+/* Sprites of our own for 0 to 9 and the point. The game finds a sprite at
+   table + number * 2Ch, so ours get the numbers that land on them. */
+static int digit_sprites(void)
+{
+    static u8 room[12 * 0x2C];
+    static int first;
+    int table = (int)GetModuleHandleW(0) + SPRITE_TABLE_RVA, pad, i;
+    if (first) return first;
+    pad = (0x2C - ((int)room - table) % 0x2C) % 0x2C;
+    for (i = 0; i < 11; i++) {
+        int *entry = (int *)(room + pad + i * 0x2C);
+        entry[0] = DIGITS_SLOT;
+        entry[1] = i == 10 ? 32 : i < 4 ? 48 + 8 * i : 8 * (i - 4); /* u */
+        entry[2] = i == 10 || i < 4 ? 8 : 16;                        /* v */
+        entry[3] = 8, entry[4] = 8;
+    }
+    first = ((int)(room + pad) - table) / 0x2C;
+    for (i = 0; i < 11; i++) *(int *)(room + pad + i * 0x2C + 0x14) = first + i;
+    return first;
+}
+
+static void STD panel_bar(const u32 *bar, void *layer, u32 x, int ship)
 {
     const u8 *me = player();
-    int wide = turn & 1 ? height : width, tall = turn & 1 ? width : height;
-    int stage = *(const volatile int *)((const u8 *)GetModuleHandleW(0) + STAGE_RVA), n;
-    if (!me || !g_font || !g_panel || !g_staged || stage < 1 || stage > 5) return;
-    M2(device, 57 /* SetRenderState */, 27 /* alpha blending */, 1);
-    M3(device, 69 /* SetSamplerState */, 0, 5 /* magnify */, 1 /* point */);
-    M3(device, 69, 0, 6 /* shrink */, 1);
-    for (n = 0; n < 4; n++) {
-        char number[16];
-        int refill = *(const volatile int *)(me + SHIP_REFILL + 4 * n), x, y;
-        if (refill < 0 || refill >= SHIP_FULL) continue; /* ready, or in use */
-        wsprintfA(number, "%d.%d%%", refill / 1000, refill / 100 % 10);
-        x = wide / 2 + (int)((n * 150 - 225 + g_shake_x) * scale) - text_width(number) / 2;
-        y = tall / 2 + (int)((408 + g_shake_y) * scale) - g_font_size * 63 / 100;
-        text(device, number, x + 2, y + 2, 0xFF000000UL, turn, width, height);
-        text(device, number, x, y, 0xFFFFFFFFUL, turn, width, height);
+    u32 args[8];
+    int refill, t, i, n = 0, glyph[6];
+    float at;
+    game_sprite(layer, x, bar);
+    if (!g_gadgets || !me) return;
+    refill = *(const volatile int *)(me + SHIP_REFILL + 4 * ship);
+    if (refill < 0 || refill >= SHIP_FULL || !load_digits()) return; /* ready, or in use */
+    t = refill / 100; /* tenths of a percent, written from the right */
+    glyph[n++] = t % 10;
+    glyph[n++] = 10; /* the point */
+    t /= 10;
+    do glyph[n++] = t % 10, t /= 10; while (t && n < 5);
+    /* 8 by 8 at its own size: a digit takes 7, the point 4; centred on the panel */
+    at = bits_float(x) + PANEL_DX - (7 * (n - 1) + 4) / 2;
+    for (i = 0; i < 8; i++) args[i] = bar[i];
+    args[1] = float_bits(bits_float(bar[1]) + PANEL_DY);
+    args[3] = args[4] = float_bits(1.0f);
+    args[5] = 0;
+    for (i = n - 1; i >= 0; i--) {
+        float wide = glyph[i] == 10 ? 4 : 7;
+        args[0] = digit_sprites() + glyph[i];
+        /* a sprite is placed by its middle; the point sits left in its cell */
+        game_sprite(layer, float_bits(at + (glyph[i] == 10 ? 4 : 4)), args);
+        at += wide;
     }
-    M2(device, 57, 27, 0);
+}
+
+__attribute__((used)) static void (STD *panel_bar_at)(const u32 *, void *, u32, int) __asm__("g_panel_bar") = panel_bar;
+
+__attribute__((naked, used)) static void panel_stub(void)
+{
+    /* called in place of the sprite call: ebx is which ship */
+    __asm__("movd %xmm3, %eax\n\t"
+            "leal 4(%esp), %edx\n\t"
+            "pushl %ebx\n\t"
+            "pushl %eax\n\t"
+            "pushl %ecx\n\t"
+            "pushl %edx\n\t"
+            "calll *g_panel_bar\n\t"
+            "retl");
+}
+
+static void hook_panel_bar(void)
+{
+    u8 *exe = (u8 *)GetModuleHandleW(0), *code = exe + PANEL_BAR_RVA;
+    u32 old;
+    if (code[0] != 0xE8 || /* another version */
+        *(volatile u32 *)(code + 1) != (u32)(GAME_SPRITE_RVA - (PANEL_BAR_RVA + 5))) return;
+    if (!VirtualProtect(code, 5, 0x40, &old)) return;
+    *(volatile u32 *)(code + 1) = (u32)(int)panel_stub - (u32)(int)(code + 5);
+    VirtualProtect(code, 5, old, &old);
 }
 
 /* returns 1 when the frame has been shown from our own swap chain */
@@ -1600,7 +1660,7 @@ static int finish_frame(void *device)
     if (!back) return 0;
     if (redraw) M5(device, 34 /* StretchRect */, back, 0, g_copy_surface, 0, 0);
     if (!g_playing) g_hp = -1;
-    else if (redraw && g_gadgets) read_enemy_health(device, back), find_panels(device, back);
+    else if (redraw && g_gadgets) read_enemy_health(device, back);
     if (redraw && g_playzone) look_for_wide_screen(device, back);
     if (chain) M3(g_chain, 5 /* GetBackBuffer */, 0, 0, &target);
     M0(g_state, 4 /* Capture */);
@@ -1668,6 +1728,7 @@ static int finish_frame(void *device)
                 if (side) {
                     g_side_h = (int)height;
                     g_side = (int)width; /* the figure stands against this */
+                    g_panel_x = side_x;
                     draw_leader(device, 0, unit, tall_v, vph);
                     g_side = side / 2; /* the logo heads the left bar */
                     draw_logo(device, 0, unit, tall_v, vph);
@@ -1721,13 +1782,13 @@ static int finish_frame(void *device)
                 g_spread = 0;
                 g_oy = 0;
                 ships_side(unit, tall_v, vph, side_x, side);
+                g_clock_at = side_x + side / 2;
                 draw_items(device, 0, unit, tall_v, vph);
+                g_clock_at = 0;
                 g_ox = 0;
-                draw_panel_recharge(device, 0, (int)width, (int)height, scale);
             } else {
                 draw_carriers(device, g_rotation / 90 & 3, (int)width, (int)height, tall);
                 draw_items(device, g_rotation / 90 & 3, (int)width, (int)height, tall);
-                draw_panel_recharge(device, g_rotation / 90 & 3, (int)width, (int)height, scale);
             }
         }
         M0(device, 42 /* EndScene */);

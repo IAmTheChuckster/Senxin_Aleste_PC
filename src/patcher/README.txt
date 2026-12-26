@@ -66,7 +66,7 @@ CHANGE ITEM CLOCK
 
 SHIP PERCENTAGES
   A refilling ship's percentage shows on the game's own panels at the foot of
-  the playzone, and follows them when the screen shakes.
+  the playzone, in an off-white copy of the score's digits.
 
 CONTROLS (change them in senxin_shim.ini)
             Keyboard   Xbox pad

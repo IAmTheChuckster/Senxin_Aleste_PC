@@ -106,7 +106,12 @@ Game objects are tasks in one chain ordered by priority; `exe+0x5272C4` ends the
 
 ## Ship percentages
 
-Percentages on the game's own panels (`draw_panel_recharge`): in the 1920x1080 frame the bars are centred at x 960 + 150n - 225, y 948. Screen shake moves the panels by a varying amount, so `find_panels` reads that part of the frame back and looks for the "TYPE-" of the four labels up to 60x48 pixels from rest.
+The game draws them: the call at `exe+0x3EF8B` that draws a panel's bar (ebx is the ship) goes through `panel_stub`, which draws the bar and then the number.
+
+- Sprite draw: `exe+0x1E950`, layer in ecx, x in xmm3, then pushed: id, y, priority, x scale, y scale, angle, alpha, flip (caller cleans). y grows downward; sprites are placed by their middle.
+- Sprite table: `exe+0x2C6990`, 2Ch each (texture, u, v, w, h, id at +0x14). The shim's own sprites are reached with ids that land on its array.
+- Textures: `exe+0x526710`, 128 slots; `exe+0x1FF80` loads one (slot in ecx, path in edx, push 1). Slot 3 is `font8x8.png`, the score's font; the shim loads a second copy in slot 100 and recolours it. The D3D texture is at `*(*(object+0x8C)+0xC)`.
+- Art is drawn on the game's low-resolution screen, so draw glyphs at scale 1: smaller scales drop pixels.
 
 ## Player data (game 1.02.00)
 
